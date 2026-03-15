@@ -1,252 +1,262 @@
-var Observer   = require('../observer'),
-    Emitter    = require('../emitter'),
-    utils      = require('../utils'),
-    config     = require('../config'),
-    transition = require('../transition'),
-    ViewModel // lazy def to avoid circular dependency
-
-/**
- *  Mathods that perform precise DOM manipulation
- *  based on mutator method triggered
- */
-var mutationHandlers = {
-
-    push: function (m) {
-        var i, l = m.args.length,
-            base = this.collection.length - l
-        for (i = 0; i < l; i++) {
-            this.buildItem(m.args[i], base + i)
-        }
-    },
-
-    pop: function () {
-        var vm = this.vms.pop()
-        if (vm) vm.$destroy()
-    },
-
-    unshift: function (m) {
-        var i, l = m.args.length
-        for (i = 0; i < l; i++) {
-            this.buildItem(m.args[i], i)
-        }
-    },
-
-    shift: function () {
-        var vm = this.vms.shift()
-        if (vm) vm.$destroy()
-    },
-
-    splice: function (m) {
-        var i, l,
-            index = m.args[0],
-            removed = m.args[1],
-            added = m.args.length - 2,
-            removedVMs = this.vms.splice(index, removed)
-        for (i = 0, l = removedVMs.length; i < l; i++) {
-            removedVMs[i].$destroy()
-        }
-        for (i = 0; i < added; i++) {
-            this.buildItem(m.args[i + 2], index + i)
-        }
-    },
-
-    sort: function () {
-        var key = this.arg,
-            vms = this.vms,
-            col = this.collection,
-            l = col.length,
-            sorted = new Array(l),
-            i, j, vm, data
-        for (i = 0; i < l; i++) {
-            data = col[i]
-            for (j = 0; j < l; j++) {
-                vm = vms[j]
-                if (vm[key] === data) {
-                    sorted[i] = vm
-                    break
-                }
-            }
-        }
-        for (i = 0; i < l; i++) {
-            this.container.insertBefore(sorted[i].$el, this.ref)
-        }
-        this.vms = sorted
-    },
-
-    reverse: function () {
-        var vms = this.vms
-        vms.reverse()
-        for (var i = 0, l = vms.length; i < l; i++) {
-            this.container.insertBefore(vms[i].$el, this.ref)
-        }
-    }
-}
+var utils      = require('../utils'),
+    config     = require('../config')
 
 module.exports = {
 
     bind: function () {
 
-        var self = this,
-            el   = self.el,
-            ctn  = self.container = el.parentNode
+        this.identifier = '$repeat' + this.id
 
-        // extract child VM information, if any
-        ViewModel       = ViewModel || require('../viewmodel')
-        var componentId = utils.attr(el, 'component')
-        self.ChildVM    = self.compiler.getOption('components', componentId) || ViewModel
+        var el   = this.el,
+            ctn  = this.container = el.parentNode
 
-        // extract transition information
-        self.hasTrans   = el.hasAttribute(config.attrs.transition)
+        // extract child Id, if any
+        this.childId = this.compiler.eval(utils.attr(el, 'ref'))
 
         // create a comment node as a reference node for DOM insertions
-        self.ref = document.createComment(config.prefix + '-repeat-' + self.arg)
-        ctn.insertBefore(self.ref, el)
+        this.ref = document.createComment(config.prefix + '-repeat-' + this.key)
+        ctn.insertBefore(this.ref, el)
         ctn.removeChild(el)
 
-        self.initiated = false
-        self.collection = null
-        self.vms = null
-        self.mutationListener = function (path, arr, mutation) {
-            self.detach()
-            var method = mutation.method
-            mutationHandlers[method].call(self, mutation)
-            if (method !== 'push' && method !== 'pop') {
-                self.updateIndexes()
-            }
-            self.retach()
-        }
+        this.initiated = false
+        this.collection = null
+        this.vms = null
 
     },
 
     update: function (collection) {
 
-        this.unbind(true)
-        // attach an object to container to hold handlers
-        this.container.vue_dHandlers = utils.hash()
+        if (utils.typeOf(collection) === 'Object') {
+            collection = utils.objectToArray(collection)
+        }
+
         // if initiating with an empty collection, we need to
         // force a compile so that we get all the bindings for
         // dependency extraction.
         if (!this.initiated && (!collection || !collection.length)) {
-            this.buildItem()
-            this.initiated = true
+            this.dryBuild()
         }
+
+        // keep reference of old data and VMs
+        // so we can reuse them if possible
+        this.oldVMs = this.vms
+        this.oldCollection = this.collection
         collection = this.collection = collection || []
-        this.vms = []
 
-        // listen for collection mutation events
-        // the collection has been augmented during Binding.set()
-        if (!collection.__observer__) Observer.watchArray(collection, null, new Emitter())
-        collection.__observer__.on('mutate', this.mutationListener)
+        var isObject = collection[0] && utils.typeOf(collection[0]) === 'Object'
+        this.vms = this.oldCollection
+            ? this.diff(collection, isObject)
+            : this.init(collection, isObject)
 
-        // create child-vms and append to DOM
-        if (collection.length) {
-            this.detach()
-            for (var i = 0, l = collection.length; i < l; i++) {
-                this.buildItem(collection[i], i)
-            }
-            this.retach()
+        if (this.childId) {
+            this.vm.$[this.childId] = this.vms
         }
+
     },
 
     /**
-     *  Create a new child VM from a data object
-     *  passing along compiler options indicating this
-     *  is a v-repeat item.
+     *  Run a dry build just to collect bindings
      */
-    buildItem: function (data, index) {
-
-        var node    = this.el.cloneNode(true),
-            ctn     = this.container,
-            scope   = {},
-            ref, item
-
-        // append node into DOM first
-        // so v-if can get access to parentNode
-        if (data) {
-            ref = this.vms.length > index
-                ? this.vms[index].$el
-                : this.ref
-            // make sure it works with v-if
-            if (!ref.parentNode) ref = ref.vue_ref
-            // process transition info before appending
-            node.vue_trans = utils.attr(node, 'transition', true)
-            transition(node, 1, function () {
-                ctn.insertBefore(node, ref)
-            }, this.compiler)
-        }
-
-        // set data on scope and compile
-        scope[this.arg] = data || {}
-        item = new this.ChildVM({
-            el: node,
-            scope: scope,
+    dryBuild: function () {
+        var el = this.el.cloneNode(true),
+            Ctor = this.compiler.resolveComponent(el)
+        new Ctor({
+            el     : el,
+            parent : this.vm,
             compilerOptions: {
-                repeat: true,
-                repeatIndex: index,
-                repeatCollection: this.collection,
-                repeatPrefix: this.arg,
-                parentCompiler: this.compiler,
-                delegator: ctn
+                repeat: true
             }
-        })
+        }).$destroy()
+        this.initiated = true
+    },
 
-        if (!data) {
-            // this is a forced compile for an empty collection.
-            // let's remove it...
-            item.$destroy()
-        } else {
-            this.vms.splice(index, 0, item)
+    init: function (collection, isObject) {
+        var vm, vms = []
+        for (var i = 0, l = collection.length; i < l; i++) {
+            vm = this.build(collection[i], i, isObject)
+            vms.push(vm)
+            if (this.compiler.init) {
+                this.container.insertBefore(vm.$el, this.ref)
+            } else {
+                vm.$before(this.ref)
+            }
         }
+        return vms
     },
 
     /**
-     *  Update index of each item after a mutation
+     *  Diff the new array with the old
+     *  and determine the minimum amount of DOM manipulations.
      */
-    updateIndexes: function () {
-        var i = this.vms.length
+    diff: function (newCollection, isObject) {
+
+        var i, l, item, vm,
+            oldIndex,
+            targetNext,
+            currentNext,
+            nextEl,
+            ctn    = this.container,
+            oldVMs = this.oldVMs,
+            vms    = []
+
+        vms.length = newCollection.length
+
+        // first pass, collect new reused and new created
+        for (i = 0, l = newCollection.length; i < l; i++) {
+            item = newCollection[i]
+            if (isObject) {
+                item.$index = i
+                if (item[this.identifier]) {
+                    // this piece of data is being reused.
+                    // record its final position in reused vms
+                    item.$reused = true
+                } else {
+                    vms[i] = this.build(item, i, isObject)
+                }
+            } else {
+                // we can't attach an identifier to primitive values
+                // so have to do an indexOf...
+                oldIndex = indexOf(oldVMs, item)
+                if (oldIndex > -1) {
+                    // record the position on the existing vm
+                    oldVMs[oldIndex].$reused = true
+                    oldVMs[oldIndex].$data.$index = i
+                } else {
+                    vms[i] = this.build(item, i, isObject)
+                }
+            }
+        }
+
+        // second pass, collect old reused and destroy unused
+        for (i = 0, l = oldVMs.length; i < l; i++) {
+            vm = oldVMs[i]
+            item = vm.$data
+            if (item.$reused) {
+                vm.$reused = true
+                delete item.$reused
+            }
+            if (vm.$reused) {
+                // update the index to latest
+                vm.$index = item.$index
+                // the item could have had a new key
+                if (item.$key && item.$key !== vm.$key) {
+                    vm.$key = item.$key
+                }
+                vms[vm.$index] = vm
+            } else {
+                // this one can be destroyed.
+                delete item[this.identifier]
+                vm.$destroy()
+            }
+        }
+
+        // final pass, move/insert DOM elements
+        i = vms.length
         while (i--) {
-            this.vms[i].$index = i
+            vm = vms[i]
+            item = vm.$data
+            targetNext = vms[i + 1]
+            if (vm.$reused) {
+                nextEl = vm.$el.nextSibling
+                // destroyed VMs' element might still be in the DOM
+                // due to transitions
+                while (!nextEl.vue_vm && nextEl !== this.ref) {
+                    nextEl = nextEl.nextSibling
+                }
+                currentNext = nextEl.vue_vm
+                if (currentNext !== targetNext) {
+                    if (!targetNext) {
+                        ctn.insertBefore(vm.$el, this.ref)
+                    } else {
+                        nextEl = targetNext.$el
+                        // new VMs' element might not be in the DOM yet
+                        // due to transitions
+                        while (!nextEl.parentNode) {
+                            targetNext = vms[nextEl.vue_vm.$index + 1]
+                            nextEl = targetNext
+                                ? targetNext.$el
+                                : this.ref
+                        }
+                        ctn.insertBefore(vm.$el, nextEl)
+                    }
+                }
+                delete vm.$reused
+                delete item.$index
+                delete item.$key
+            } else { // a new vm
+                vm.$before(targetNext ? targetNext.$el : this.ref)
+            }
         }
+
+        return vms
     },
 
-    /**
-     *  Detach/retach the container from the DOM before mutation
-     *  so that batch DOM updates are done in-memory and faster
-     */
-    detach: function () {
-        if (this.hasTrans) return
-        var c = this.container,
-            p = this.parent = c.parentNode
-        this.next = c.nextSibling
-        if (p) p.removeChild(c)
-    },
+    build: function (data, index, isObject) {
 
-    retach: function () {
-        if (this.hasTrans) return
-        var n = this.next,
-            p = this.parent,
-            c = this.container
-        if (!p) return
-        if (n) {
-            p.insertBefore(c, n)
-        } else {
-            p.appendChild(c)
+        // wrap non-object values
+        var raw, alias,
+            wrap = !isObject || this.arg
+        if (wrap) {
+            raw = data
+            alias = this.arg || '$value'
+            data = { $index: index }
+            data[alias] = raw
         }
+
+        var el = this.el.cloneNode(true),
+            Ctor = this.compiler.resolveComponent(el, data),
+            vm = new Ctor({
+                el: el,
+                data: data,
+                parent: this.vm,
+                compilerOptions: {
+                    repeat: true
+                }
+            })
+
+        // attach an ienumerable identifier
+        utils.defProtected(data, this.identifier, true)
+        vm.$index = index
+
+        if (wrap) {
+            var self = this,
+                sync = function (val) {
+                    self.lock = true
+                    self.collection.$set(vm.$index, val)
+                    self.lock = false
+                }
+            vm.$compiler.observer.on('change:' + alias, sync)
+        }
+
+        return vm
+
     },
 
     unbind: function () {
-        if (this.collection) {
-            this.collection.__observer__.off('mutate', this.mutationListener)
+        if (this.childId) {
+            delete this.vm.$[this.childId]
+        }
+        if (this.vms) {
             var i = this.vms.length
             while (i--) {
                 this.vms[i].$destroy()
             }
         }
-        var ctn = this.container,
-            handlers = ctn.vue_dHandlers
-        for (var key in handlers) {
-            ctn.removeEventListener(handlers[key].event, handlers[key])
-        }
-        ctn.vue_dHandlers = null
     }
+}
+
+// Helpers --------------------------------------------------------------------
+
+/**
+ *  Find an object or a wrapped data object
+ *  from an Array
+ */
+function indexOf (vms, obj) {
+    for (var vm, i = 0, l = vms.length; i < l; i++) {
+        vm = vms[i]
+        if (!vm.$reused && vm.$value === obj) {
+            return i
+        }
+    }
+    return -1
 }

@@ -1,23 +1,151 @@
-describe('UNIT: API', function () {
+describe('API', function () {
+
+    var utils = require('vue/src/utils'),
+        assets = require('vue/src/config').globalAssets,
+        nextTick = utils.nextTick
 
     describe('config()', function () {
-        
-        it('should work when changing prefix', function () {
-            var testId = 'config-1'
-            Vue.config({
-                prefix: 'test'
-            })
-            mock(testId, '<span test-text="test"></span>')
-            new Vue({
-                el: '#' + testId,
-                scope: { test: testId }
-            })
-            assert.strictEqual(document.querySelector('#' + testId + ' span').innerHTML, testId)
+
+        var config = require('vue/src/config')
+
+        it('should get', function () {
+            assert.strictEqual(Vue.config('debug'), false)
         })
 
-        after(function () {
-            Vue.config({
-                prefix: 'v'
+        it('should set', function () {
+            Vue.config('test', 1)
+            assert.strictEqual(config.test, 1)
+        })
+
+        describe('changing prefix', function () {
+            
+            before(function () {
+                Vue.config({ prefix: 'test' })
+            })
+
+            after(function () {
+                Vue.config({ prefix: 'v' })
+            })
+
+            it('should work', function () {
+                var v = new Vue({
+                    template: '<span test-text="test"></span>',
+                    data: { test: 'helllllo' }
+                })
+                assert.strictEqual(v.$el.innerHTML, '<span>' + v.test + '</span>')
+            })
+
+        })
+
+        describe('changing interpolation delimiters', function () {
+            
+            before(function () {
+                Vue.config({ delimiters: ['[', ']'] })
+            })
+
+            after(function () {
+                Vue.config({ delimiters: ['{', '}'] })
+            })
+
+            it('should work', function () {
+                var v = new Vue({
+                    template: '<span>[[text]]</span><div>[[[html]]]</div>',
+                    data: {
+                        text: 'hello!!!',
+                        html: '<span><a>some raw html</a></span>'
+                    }
+                })
+
+                assert.strictEqual(v.$el.querySelector('span').innerHTML, v.text)
+                assert.strictEqual(v.$el.querySelector('div').innerHTML, v.html + '<!--v-html-->')
+            })
+
+        })
+
+        describe('skipping interpolation', function () {
+            
+            before(function () {
+                Vue.config({ interpolate: false })
+            })
+
+            after(function () {
+                Vue.config({ interpolate: true })
+            })
+
+            it('should work', function () {
+                var raw = '<span class="{{text}}">{{text}}</span>'
+                var v = new Vue({
+                    template: raw,
+                    data: {
+                        text: 'hello!!!'
+                    }
+                })
+                assert.strictEqual(v.$el.innerHTML, raw)
+            })
+
+        })
+
+    })
+
+    describe('require()', function () {
+        
+        it('should expose internal modules', function () {
+            var c = Vue.require('config'),
+                cc = require('vue/src/config')
+            assert.strictEqual(c, cc)
+        })
+
+    })
+
+    describe('use()', function () {
+        
+        it('should install a plugin via its install function', function () {
+            var called = false
+            Vue.use({
+                install: function (vue) {
+                    called = true
+                    assert.strictEqual(vue, Vue)
+                }
+            })
+            assert.ok(called)
+        })
+
+        it('should install a plugin if it’s a function itself', function () {
+            var called = false
+            Vue.use(function (vue) {
+                called = true
+                assert.strictEqual(vue, Vue)
+            })
+            assert.ok(called)
+        })
+
+        it('should pass any additional parameter', function () {
+            var param1 = 'a',
+                param2 = { b: 'c' }
+
+            Vue.use(function (vue, p1, p2) {
+                assert.strictEqual(p1, param1)
+                assert.strictEqual(p2, param2)
+            }, param1, param2)
+
+            Vue.use({
+                install: function (vue, p1, p2) {
+                    assert.strictEqual(p1, param1)
+                    assert.strictEqual(p2, param2)
+                }
+            }, param1, param2)
+        })
+
+        it('should properly set the value of this', function () {
+            var plugin = {
+                install: function () {
+                    assert.strictEqual(this, plugin)
+                }
+            }
+            Vue.use(plugin)
+
+            Vue.use(function () {
+                assert.strictEqual(this, global)
             })
         })
 
@@ -36,7 +164,7 @@ describe('UNIT: API', function () {
             mock(testId, '{{ test | reverse }}')
             new Vue({
                 el: '#' + testId,
-                scope: { test: msg }
+                data: { test: msg }
             })
             assert.strictEqual(document.querySelector('#' + testId).innerHTML, '54321')
         })
@@ -52,7 +180,7 @@ describe('UNIT: API', function () {
 
         var dirTest
         
-        it('should create custom directive with set function only', function () {
+        it('should create custom directive with update() function only', function () {
             var testId = 'directive-1',
                 msg = 'wowow'
             Vue.directive('test', function (value) {
@@ -61,7 +189,7 @@ describe('UNIT: API', function () {
             mock(testId, '<span v-test="test"></span>')
             new Vue({
                 el: '#' + testId,
-                scope: { test: msg }
+                data: { test: msg }
             })
             var el = document.querySelector('#' + testId + ' span')
             assert.strictEqual(el.getAttribute(testId), msg + '123')
@@ -85,13 +213,41 @@ describe('UNIT: API', function () {
             mock(testId, '<span v-test2="test"></span>')
             var vm = new Vue({
                     el: '#' + testId,
-                    scope: { test: msg }
+                    data: { test: msg }
                 }),
                 el = document.querySelector('#' + testId + ' span')
-            assert.strictEqual(el.getAttribute(testId + 'bind'), msg + 'bind', 'should have called bind()')
-            assert.strictEqual(el.getAttribute(testId + 'update'), msg + 'update', 'should have called update()')
+            assert.strictEqual(el.getAttribute(testId + 'bind'), msg + 'bind', 'should have called bind() with value')
+            assert.strictEqual(el.getAttribute(testId + 'update'), msg + 'update', 'should have called update() with value')
             vm.$destroy() // assuming this works
             assert.notOk(el.getAttribute(testId + 'bind'), 'should have called unbind()')
+        })
+
+        it('should not create binding for literal or empty directives', function () {
+            var literalCalled = false,
+                emptyCalled = false
+            Vue.directive('test-literal', {
+                isLiteral: true,
+                bind: function () {
+                    literalCalled = true
+                    assert.strictEqual(this.expression, 'hihi')
+                    assert.notOk(this.binding)
+                },
+                update: function () {}
+            })
+            Vue.directive('test-empty', {
+                isEmpty: true,
+                bind: function () {
+                    emptyCalled = true
+                    assert.notOk(this.expression)
+                    assert.notOk(this.binding)
+                },
+                update: function () {}
+            })
+            new Vue({
+                template: '<div v-test-literal="hihi"></div><div v-test-empty="123"></div>'
+            })
+            assert.ok(literalCalled)
+            assert.ok(emptyCalled)
         })
 
         it('should return directive object/fn if only one arg is given', function () {
@@ -107,19 +263,18 @@ describe('UNIT: API', function () {
             testId2 = testId + '2',
             opts = {
                 className: 'hihi',
-                scope: { hi: 'ok' }
+                data: { hi: 'ok' }
             },
-            Test = Vue.extend(opts),
-            utils = require('vue/src/utils')
+            Test = Vue.extend(opts)
 
         it('should register a Component constructor', function () {
             Vue.component(testId, Test)
-            assert.strictEqual(utils.components[testId], Test)
+            assert.strictEqual(assets.components[testId], Test)
         })
 
         it('should also work with option objects', function () {
             Vue.component(testId2, opts)
-            assert.ok(utils.components[testId2].prototype instanceof Vue)
+            assert.ok(assets.components[testId2].prototype instanceof Vue)
         })
 
         it('should retrieve the VM if has only one arg', function () {
@@ -143,80 +298,21 @@ describe('UNIT: API', function () {
 
     })
 
-    describe('element()', function () {
-        
-        var testId = 'api-element-test',
-            testId2 = testId + '2',
-            testId3 = testId + '3',
-            opts = {
-                className: 'hihi',
-                scope: { hi: 'ok' }
-            },
-            Test = Vue.extend(opts),
-            utils = require('vue/src/utils')
-
-        it('should register a Custom Element constructor', function () {
-            Vue.element(testId, Test)
-            assert.strictEqual(utils.elements[testId], Test)
-        })
-
-        it('should also work with option objects', function () {
-            Vue.element(testId2, opts)
-            assert.ok(utils.elements[testId2].prototype instanceof Vue)
-        })
-
-        it('should accept simple function as-is', function () {
-            var fn = function (el) {
-                el.className = 'hihi3'
-                el.textContent = 'ok3'
-            }
-            Vue.element(testId3, fn)
-            assert.strictEqual(utils.elements[testId3], fn)
-        })
-
-        it('should retrieve the VM if has only one arg', function () {
-            assert.strictEqual(Vue.element(testId), Test)
-        })
-
-        it('should work with custom tag names', function () {
-
-            mock(testId, '<' + testId + '>{{hi}}</' + testId + '>')
-            var t = new Vue({ el: '#' + testId }),
-                child = t.$el.querySelector(testId)
-            assert.strictEqual(child.className, 'hihi')
-            assert.strictEqual(child.textContent, 'ok')
-
-            mock(testId2, '<' + testId2 + '>{{hi}}</' + testId2 + '>')
-            var t2 = new Vue({ el: '#' + testId2 }),
-                child2 = t2.$el.querySelector(testId2)
-            assert.strictEqual(child2.className, 'hihi')
-            assert.strictEqual(child2.textContent, 'ok')
-
-            mock(testId3, '<' + testId3 + '></' + testId3 + '>')
-            var t3 = new Vue({ el: '#' + testId3 }),
-                child3 = t3.$el.querySelector(testId3)
-            assert.strictEqual(child3.className, 'hihi3')
-            assert.strictEqual(child3.textContent, 'ok3')
-        })
-
-    })
-
     describe('partial()', function () {
 
         var testId = 'api-partial-test',
-            partial = '<div class="partial-test"><a>{{hi}}</a></div><span>hahaha</span>',
-            utils = require('vue/src/utils')
+            partial = '<div class="partial-test"><a>{{hi}}</a></div><span>hahaha</span>'
 
         it('should register the partial as a dom fragment', function () {
             Vue.partial(testId, partial)
-            var converted = utils.partials[testId]
+            var converted = assets.partials[testId]
             assert.ok(converted instanceof window.DocumentFragment)
             assert.strictEqual(converted.querySelector('.partial-test a').innerHTML, '{{hi}}')
             assert.strictEqual(converted.querySelector('span').innerHTML, 'hahaha')
         })
 
         it('should retrieve the partial if has only one arg', function () {
-            assert.strictEqual(utils.partials[testId], Vue.partial(testId))
+            assert.strictEqual(assets.partials[testId], Vue.partial(testId))
         })
 
         it('should work with v-partial as a directive', function () {
@@ -225,7 +321,7 @@ describe('UNIT: API', function () {
             mock(testId, '<div class="directive" v-partial="' + testId + '">hello</div>')
             var t = new Vue({
                 el: '#' + testId,
-                scope: { hi: 'hohoho' }
+                data: { hi: 'hohoho' }
             })
             assert.strictEqual(t.$el.querySelector('.directive .partial-test a').textContent, 'hohoho')
             assert.strictEqual(t.$el.querySelector('.directive span').innerHTML, 'hahaha')
@@ -237,34 +333,33 @@ describe('UNIT: API', function () {
             mock(testId, '<div class="inline">{{>' + testId + '}}</div>')
             var t = new Vue({
                 el: '#' + testId,
-                scope: { hi: 'hohoho' }
+                data: { hi: 'hohoho' }
             })
             assert.strictEqual(t.$el.querySelector('.inline .partial-test a').textContent, 'hohoho')
             assert.strictEqual(t.$el.querySelector('.inline span').innerHTML, 'hahaha')
         })
     })
 
-    describe('transition()', function () {
+    describe('effect()', function () {
         
-        var testId = 'api-trans-test',
-            transition = {},
-            utils = require('vue/src/utils')
+        var testId = 'api-effect-test',
+            effect = {}
 
-        it('should register a transition object', function () {
-            Vue.transition(testId, transition)
-            assert.strictEqual(utils.transitions[testId], transition)
+        it('should register a effect object', function () {
+            Vue.effect(testId, effect)
+            assert.strictEqual(assets.effects[testId], effect)
         })
 
-        it('should retrieve the transition if has only one arg', function () {
-            assert.strictEqual(Vue.transition(testId), transition)
+        it('should retrieve the effect if has only one arg', function () {
+            assert.strictEqual(Vue.effect(testId), effect)
         })
 
-        it('should work with v-transition', function () {
+        it('should work with v-effect', function (done) {
 
             var enterCalled = false,
                 leaveCalled = false
 
-            Vue.transition('transition-api-test', {
+            Vue.effect('effect-api-test', {
                 enter: function (el, done) {
                     enterCalled = true
                     done()
@@ -278,9 +373,9 @@ describe('UNIT: API', function () {
             var t = new Vue({
                 attributes: {
                     'v-show': 'show',
-                    'v-transition': 'transition-api-test'
+                    'v-effect': 'effect-api-test'
                 },
-                scope: {
+                data: {
                     show: false
                 }
             })
@@ -288,14 +383,17 @@ describe('UNIT: API', function () {
             document.body.appendChild(t.$el)
             
             t.show = true
-            assert.ok(enterCalled)
-            assert.strictEqual(t.$el.style.display, '')
-
-            t.show = false
-            assert.ok(leaveCalled)
-            assert.strictEqual(t.$el.style.display, 'none')
-
-            t.$destroy()
+            nextTick(function () {
+                assert.ok(enterCalled)
+                assert.strictEqual(t.$el.style.display, '')
+                t.show = false
+                nextTick(function () {
+                    assert.ok(leaveCalled)
+                    assert.strictEqual(t.$el.style.display, 'none')
+                    t.$destroy()
+                    done()
+                })
+            })
         })
 
     })
@@ -309,12 +407,12 @@ describe('UNIT: API', function () {
 
         it('should allow further extensions', function () {
             var Parent = Vue.extend({
-                scope: {
+                data: {
                     test: 'hi'
                 }
             })
             var Child = Parent.extend({
-                scope: {
+                data: {
                     test2: 'ho',
                     test3: {
                         hi: 1
@@ -323,7 +421,7 @@ describe('UNIT: API', function () {
             })
             assert.strictEqual(Child.super, Parent)
             var child = new Child({
-                scope: {
+                data: {
                     test3: {
                         ho: 2
                     }
@@ -336,30 +434,38 @@ describe('UNIT: API', function () {
             assert.notOk(child.test3.hi)
         })
 
+        it('should allow subclasses to attach private assets', function () {
+            var testId = 'sub-private'
+            var Sub = Vue.extend({})
+            Sub.component(testId, {})
+            assert.strictEqual(Sub.options.components[testId].super, Vue)
+            Sub.partial(testId, '123')
+            assert.ok(Sub.options.partials[testId] instanceof window.DocumentFragment)
+
+            var Sub2 = Vue.extend({})
+            Sub2.component(testId, {})
+            assert.notStrictEqual(Sub.options.components[testId], Sub2.options.components[testId])
+            assert.notOk(Vue.options.components[testId])
+        })
+
+        it('should allow subclasses to use plugins', function () {
+            var Sub = Vue.extend({})
+            Sub.use(function (Sub) {
+                Sub.directive('hello', {})
+            })
+            assert.ok(Sub.options.directives.hello)
+        })
+
         describe('Options', function () {
 
-            describe('init', function () {
-                
-                it('should be called on the instance when instantiating', function () {
-                    var called = false,
-                        Test = Vue.extend({ init: function () {
-                            called = true
-                        }})
-                    new Test({ el: document.createElement('div') })
-                    assert.ok(called)
-                })
-
-            })
-
-            describe('proto', function () {
+            describe('methods', function () {
                 
                 it('should be mixed to the exteded VM\'s prototype', function () {
                     var mixins = {
-                        a: 1,
-                        b: 2,
-                        c: function () {}
+                        c: function () {},
+                        d: function () {}
                     }
-                    var Test = Vue.extend({ proto: mixins })
+                    var Test = Vue.extend({ methods: mixins })
                     for (var key in mixins) {
                         assert.strictEqual(Test.prototype[key], mixins[key])
                     }
@@ -367,12 +473,12 @@ describe('UNIT: API', function () {
 
             })
 
-            describe('scope', function () {
+            describe('data', function () {
                 
                 it('should be copied to each instance', function () {
                     var testData = { a: 1 },
                         Test = Vue.extend({
-                            scope: {
+                            data: {
                                 test: testData
                             }
                         })
@@ -394,7 +500,7 @@ describe('UNIT: API', function () {
                         lazy: true
                     })
                     var t = new Test({
-                        scope: {
+                        data: {
                             test: 'hi'
                         }
                     })
@@ -426,7 +532,7 @@ describe('UNIT: API', function () {
                     assert.strictEqual(t.$el.textContent, 'hi')
                     assert.strictEqual(t.$el.parentNode, parent)
                     var now = document.getElementById(testId)
-                    assert.strictEqual(now, null)
+                    assert.strictEqual(now, t.$el, 'should copy over attributes from replaced node')
                 })
 
                 it('should replace an off DOM Vue\'s $el', function () {
@@ -451,7 +557,7 @@ describe('UNIT: API', function () {
 
             })
 
-            describe('element options', function () {
+            describe('DOM element options', function () {
                 
                 it('should not accept el as an extension option', function () {
                     var el = document.createElement('div'),
@@ -469,7 +575,7 @@ describe('UNIT: API', function () {
                             'test': 'hi',
                             'v-text': 'hoho'
                         },
-                        scope: {
+                        data: {
                             hoho: 'what'
                         }
                     })
@@ -491,7 +597,7 @@ describe('UNIT: API', function () {
                                 'test': 'hi',
                                 'v-text': 'hoho'
                             },
-                            scope: {
+                            data: {
                                 hoho: 'what'
                             }
                         }),
@@ -516,7 +622,7 @@ describe('UNIT: API', function () {
                     var Test = Vue.extend({
                             tagName: 'p',
                             template: raw,
-                            scope: {
+                            data: {
                                 hello: 'Ahaha'
                             }
                         }),
@@ -537,7 +643,7 @@ describe('UNIT: API', function () {
                     document.getElementById('test').appendChild(tpl)
                     var Test = Vue.extend({
                         template: '#' + testId,
-                        scope: { hello: testId }
+                        data: { hello: testId }
                     })
                     var t = new Test()
                     assert.strictEqual(t.$el.querySelector('span').textContent, testId)
@@ -549,7 +655,7 @@ describe('UNIT: API', function () {
                     })
                     var t = new Test({
                         template: raw,
-                        scope: {
+                        data: {
                             hello: 'overwritten!'
                         }
                     })
@@ -558,9 +664,102 @@ describe('UNIT: API', function () {
 
             })
 
+            describe('paramAttributes', function () {
+                
+                it('should copy listed attributes into data and parse Numbers', function () {
+                    var Test = Vue.extend({
+                        template: '<div a="1" b="hello"></div>',
+                        replace: true,
+                        paramAttributes: ['a', 'b', 'c']
+                    })
+                    var v = new Test()
+                    assert.strictEqual(v.a, 1)
+                    assert.strictEqual(v.$data.a, 1)
+                    assert.strictEqual(v.b, 'hello')
+                    assert.strictEqual(v.$data.b, 'hello')
+                    assert.strictEqual(v.c, null)
+                    assert.strictEqual(v.$data.c, null)
+                })
+
+                it('should be able in bind data from parents', function (done) {
+                    var v = new Vue({
+                        template: '<div v-component="test" v-ref="child"></div>',
+                        data: {
+                            size: 123
+                        },
+                        components: {
+                            test: {
+                                paramAttributes: ['size'],
+                                template: '<div class="child" size="{{size}}"></div>'
+                            }
+                        }
+                    })
+                    var childAttr = v.$el.querySelector('.child').getAttribute('size')
+                    assert.strictEqual(childAttr, '123')
+
+                    v.size = 234
+
+                    nextTick(function () {
+                        var childAttr = v.$el.querySelector('.child').getAttribute('size')
+                        assert.strictEqual(childAttr, '234')
+                        assert.strictEqual(v.$.child.size, 234)
+                        done()
+                    })
+                })
+
+            })
+
+            describe('parent', function () {
+
+                var parent, child
+                
+                it('should allow child to access parent bindings', function () {
+
+                    parent = new Vue({
+                        data: {
+                            test: 'from parent'
+                        }
+                    })
+
+                    child = new Vue({
+                        parent: parent,
+                        template: '{{test}}'
+                    })
+
+                    assert.strictEqual(child.$el.textContent, 'from parent')
+
+                })
+
+                it('should allow event communication between parent and child', function () {
+                    
+                    var dispatched = false,
+                        broadcasted = false
+                    parent.$on('dispatch', function () {
+                        dispatched = true
+                    })
+                    child.$on('broadcast', function () {
+                        broadcasted = true
+                    })
+                    parent.$broadcast('broadcast')
+                    child.$dispatch('dispatch')
+
+                    assert.ok(dispatched)
+                    assert.ok(broadcasted)
+
+                })
+
+                it('should destroy the child when parent is destroyed', function () {
+                    
+                    parent.$destroy()
+                    assert.ok(child.$compiler.destroyed)
+
+                })
+
+            })
+
             describe('directives', function () {
                 
-                it('should allow the VM to use private directives', function () {
+                it('should allow the VM to use private directives', function (done) {
                     var Test = Vue.extend({
                         directives: {
                             test: function (value) {
@@ -572,13 +771,16 @@ describe('UNIT: API', function () {
                         attributes: {
                             'v-test': 'ok'
                         },
-                        scope: {
+                        data: {
                             ok: true
                         }
                     })
                     assert.strictEqual(t.$el.innerHTML, 'YES')
                     t.ok = false
-                    assert.strictEqual(t.$el.innerHTML, 'NO')
+                    nextTick(function () {
+                        assert.strictEqual(t.$el.innerHTML, 'NO')
+                        done()
+                    })
                 })
 
             })
@@ -595,7 +797,7 @@ describe('UNIT: API', function () {
                     })
                     var t = new Test({
                         template: '{{hi | test}}',
-                        scope: {
+                        data: {
                             hi: 'hohoho'
                         }
                     })
@@ -608,13 +810,13 @@ describe('UNIT: API', function () {
 
                 it('should allow the VM to use private child VMs', function () {
                     var Child = Vue.extend({
-                        scope: {
+                        data: {
                             name: 'child'
                         }
                     })
                     var Parent = Vue.extend({
                         template: '<p>{{name}}</p><div v-component="child">{{name}}</div>',
-                        scope: {
+                        data: {
                             name: 'dad'
                         },
                         components: {
@@ -629,12 +831,12 @@ describe('UNIT: API', function () {
                 it('should work with plain option object', function () {
                     var Parent = Vue.extend({
                         template: '<p>{{name}}</p><div v-component="child">{{name}}</div>',
-                        scope: {
+                        data: {
                             name: 'dad'
                         },
                         components: {
                             child: {
-                                scope: {
+                                data: {
                                     name: 'child'
                                 }
                             }
@@ -643,66 +845,6 @@ describe('UNIT: API', function () {
                     var p = new Parent()
                     assert.strictEqual(p.$el.querySelector('p').textContent, 'dad')
                     assert.strictEqual(p.$el.querySelector('div').textContent, 'child')
-                })
-
-            })
-            
-            describe('elements', function () {
-                
-                it('should allow the VM to use private custom elements', function () {
-                    var Child = Vue.extend({
-                        scope: {
-                            name: 'child'
-                        }
-                    })
-                    var Parent = Vue.extend({
-                        template: '<p>{{name}}</p><child>{{name}}</child>',
-                        scope: {
-                            name: 'dad'
-                        },
-                        elements: {
-                            child: Child
-                        }
-                    })
-                    var p = new Parent()
-                    assert.strictEqual(p.$el.querySelector('p').textContent, 'dad')
-                    assert.strictEqual(p.$el.querySelector('child').textContent, 'child')
-                })
-
-                it('should work with plain option object', function () {
-                    var Parent = Vue.extend({
-                        template: '<p>{{name}}</p><child>{{name}}</child>',
-                        scope: {
-                            name: 'dad'
-                        },
-                        elements: {
-                            child: {
-                                scope: {
-                                    name: 'child'
-                                }
-                            }
-                        }
-                    })
-                    var p = new Parent()
-                    assert.strictEqual(p.$el.querySelector('p').textContent, 'dad')
-                    assert.strictEqual(p.$el.querySelector('child').textContent, 'child')
-                })
-
-                it('should work with a simple function', function () {
-                    var Parent = Vue.extend({
-                        template: '<p>{{name}}</p><child></child>',
-                        scope: {
-                            name: 'dad'
-                        },
-                        elements: {
-                            child: function (el) {
-                                el.textContent = 'child'
-                            }
-                        }
-                    })
-                    var p = new Parent()
-                    assert.strictEqual(p.$el.querySelector('p').textContent, 'dad')
-                    assert.strictEqual(p.$el.querySelector('child').textContent, 'child')
                 })
 
             })
@@ -717,7 +859,7 @@ describe('UNIT: API', function () {
                         partials: {
                             test: '<a>{{a}}</a><p>{{b}}</p>'
                         },
-                        scope: {
+                        data: {
                             a: 'hi',
                             b: 'ho'
                         }
@@ -729,25 +871,9 @@ describe('UNIT: API', function () {
 
             })
 
-            describe('teardown', function () {
+            describe('effects', function () {
                 
-                it('should be called when a vm is destroyed', function () {
-                    var called = false
-                    var Test = Vue.extend({
-                        teardown: function () {
-                            called = true
-                        }
-                    })
-                    var test = new Test()
-                    test.$destroy()
-                    assert.ok(called)
-                })
-
-            })
-
-            describe('transitions', function () {
-                
-                it('should get called during transitions', function () {
+                it('should get called during effects', function (done) {
                     
                     var enterCalled = false,
                         leaveCalled = false
@@ -755,9 +881,9 @@ describe('UNIT: API', function () {
                     var t = new Vue({
                         attributes: {
                             'v-show': 'show',
-                            'v-transition': 'test'
+                            'v-effect': 'test'
                         },
-                        transitions: {
+                        effects: {
                             test: {
                                 enter: function (el, done) {
                                     enterCalled = true
@@ -769,22 +895,169 @@ describe('UNIT: API', function () {
                                 }
                             }
                         },
-                        scope: {
+                        data: {
                             show: false
                         }
                     })
 
                     document.body.appendChild(t.$el)
-                    
+
                     t.show = true
-                    assert.ok(enterCalled)
-                    assert.strictEqual(t.$el.style.display, '')
+                    nextTick(function () {
+                        assert.ok(enterCalled)
+                        assert.strictEqual(t.$el.style.display, '')
+                        t.show = false
+                        nextTick(function () {
+                            assert.ok(leaveCalled)
+                            assert.strictEqual(t.$el.style.display, 'none')
+                            t.$destroy()
+                            done()
+                        })
+                    })
 
-                    t.show = false
-                    assert.ok(leaveCalled)
-                    assert.strictEqual(t.$el.style.display, 'none')
+                })
 
-                    t.$destroy()
+            })
+
+            describe('hooks', function () {
+
+                describe('created', function () {
+                
+                    it('should be called before compile', function () {
+                        
+                        var called = false,
+                            Test = Vue.extend({ created: function () {
+                                assert.ok(this.$options.ok)
+                                called = true
+                            }})
+                        new Test({ ok: true })
+                        assert.ok(called)
+
+                    })
+
+                })
+
+                describe('ready', function () {
+
+                    it('should be called after compile', function () {
+                        var called = false,
+                            hook = function () {
+                                assert.ok(this.$options.ok)
+                                assert.notOk(this.$compiler.init)
+                                called = true
+                            },
+                            Test = Vue.extend({ ready: hook })
+                        new Test({ ok: true })
+                        assert.ok(called)
+                    })
+
+                })
+                
+                describe('beforeDestroy', function () {
+                
+                    it('should be called before a vm is destroyed', function () {
+                        var called1 = false,
+                            called2 = false
+                        var Test = Vue.extend({
+                            beforeDestroy: function () {
+                                called1 = true
+                            }
+                        })
+                        var test = new Test()
+                        test.$on('hook:beforeDestroy', function () {
+                            called2 = true
+                        })
+                        test.$destroy()
+                        assert.ok(called1)
+                        assert.ok(called2)
+                    })
+
+                })
+
+                describe('afterDestroy', function () {
+                    
+                    it('should be called after a vm is destroyed', function () {
+                        var called1 = false, called2 = false,
+                            Test = Vue.extend({
+                                afterDestroy: function () {
+                                    assert.notOk(this.$el.parentNode)
+                                    called1 = true
+                                }
+                            })
+                        var test = new Test()
+                        document.body.appendChild(test.$el)
+                        test.$on('hook:afterDestroy', function () {
+                            called2 = true
+                        })
+                        test.$destroy()
+                        assert.ok(called1)
+                        assert.ok(called2)
+                    })
+
+                })
+
+                describe('attached', function () {
+                    
+                    it('should be called after enter view', function () {
+                        var called1 = false, called2 = false,
+                            test = new Vue({
+                                attached: function () {
+                                    assert.strictEqual(this.$el.parentNode, document.getElementById('test'))
+                                    called1 = true
+                                }
+                            })
+                        test.$on('hook:attached', function () {
+                            called2 = true
+                        })
+                        test.$appendTo('#test')
+                        assert.ok(called1)
+                        assert.ok(called2)
+                    })
+
+                })
+
+                describe('detached', function () {
+                    
+                    it('should be called after left view', function () {
+                        var called1 = false, called2 = false,
+                            test = new Vue({
+                                detached: function () {
+                                    assert.strictEqual(this.$el.parentNode, null)
+                                    called1 = true
+                                }
+                            })
+                        test.$on('hook:detached', function () {
+                            called2 = true
+                        })
+                        document.getElementById('test').appendChild(test.$el)
+                        test.$remove()
+                        assert.ok(called1)
+                        assert.ok(called2)
+                    })
+
+                })
+
+                describe('Hook inheritance', function () {
+                    
+                    it('should merge hooks with parent Class', function () {
+                        var called = []
+                        var Parent = Vue.extend({
+                            created: function () {
+                                called.push('parent')
+                            }
+                        })
+                        var Child = Parent.extend({
+                            created: function () {
+                                called.push('child')
+                            }
+                        })
+                        new Child({
+                            created: function () {
+                                called.push('instance')
+                            }
+                        })
+                        assert.deepEqual(called, ['parent', 'child', 'instance'])
+                    })
 
                 })
 

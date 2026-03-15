@@ -1,3 +1,7 @@
+var Batcher        = require('./batcher'),
+    bindingBatcher = new Batcher(),
+    bindingId      = 1
+
 /**
  *  Binding class.
  *
@@ -6,41 +10,61 @@
  *  and multiple computed property dependents
  */
 function Binding (compiler, key, isExp, isFn) {
+    this.id = bindingId++
     this.value = undefined
     this.isExp = !!isExp
     this.isFn = isFn
     this.root = !this.isExp && key.indexOf('.') === -1
     this.compiler = compiler
     this.key = key
-    this.instances = []
+    this.dirs = []
     this.subs = []
     this.deps = []
+    this.unbound = false
 }
 
 var BindingProto = Binding.prototype
 
 /**
- *  Process the value, then trigger updates on all dependents
+ *  Update value and queue instance updates.
  */
 BindingProto.update = function (value) {
-    this.value = value
-    var i = this.instances.length
+    if (!this.isComputed || this.isFn) {
+        this.value = value
+    }
+    if (this.dirs.length || this.subs.length) {
+        var self = this
+        bindingBatcher.push({
+            id: this.id,
+            execute: function () {
+                if (!self.unbound) {
+                    self._update()
+                }
+            }
+        })
+    }
+}
+
+/**
+ *  Actually update the directives.
+ */
+BindingProto._update = function () {
+    var i = this.dirs.length,
+        value = this.val()
     while (i--) {
-        this.instances[i].update(value)
+        this.dirs[i].update(value)
     }
     this.pub()
 }
 
 /**
- *  -- computed property only --    
- *  Force all instances to re-evaluate themselves
+ *  Return the valuated value regardless
+ *  of whether it is computed or not
  */
-BindingProto.refresh = function () {
-    var i = this.instances.length
-    while (i--) {
-        this.instances[i].refresh()
-    }
-    this.pub()
+BindingProto.val = function () {
+    return this.isComputed && !this.isFn
+        ? this.value.$get()
+        : this.value
 }
 
 /**
@@ -50,7 +74,7 @@ BindingProto.refresh = function () {
 BindingProto.pub = function () {
     var i = this.subs.length
     while (i--) {
-        this.subs[i].refresh()
+        this.subs[i].update()
     }
 }
 
@@ -58,9 +82,14 @@ BindingProto.pub = function () {
  *  Unbind the binding, remove itself from all of its dependencies
  */
 BindingProto.unbind = function () {
-    var i = this.instances.length
+    // Indicate this has been unbound.
+    // It's possible this binding will be in
+    // the batcher's flush queue when its owner
+    // compiler has already been destroyed.
+    this.unbound = true
+    var i = this.dirs.length
     while (i--) {
-        this.instances[i].unbind()
+        this.dirs[i].unbind()
     }
     i = this.deps.length
     var subs

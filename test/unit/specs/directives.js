@@ -1,22 +1,46 @@
-/*
- *  Only tests directives in `src/directives/index.js`
- *  and the non-delegated case for `v-on`
- *
- *  The combination of `v-repeat` and `v-on` are covered in
- *  the E2E test case for repeated items.
- */
+describe('Directives', function () {
 
-describe('UNIT: Directives', function () {
+    var nextTick = require('vue/src/utils').nextTick,
+        VM = require('vue/src/viewmodel')
     
     describe('attr', function () {
 
-        var dir = mockDirective('attr')
-        dir.arg = 'href'
+        var dir = mockDirective('attr', 'input'),
+            el = dir.el
 
-        it('should set an attribute', function () {
-            var url = 'http://a.b.com'
-            dir.update(url)
-            assert.strictEqual(dir.el.getAttribute('href'), url)
+        it('should set a truthy attribute value', function () {
+            var value = 'Arrrrrr!'
+
+            dir.arg = 'value'
+            dir.update(value)
+            assert.strictEqual(el.getAttribute('value'), value)
+        })
+
+        it('should set attribute value to `0`', function () {
+            dir.arg = 'value'
+            dir.update(0)
+            assert.strictEqual(el.getAttribute('value'), '0')
+        })
+
+        it('should remove an attribute if value is `false`', function () {
+            dir.arg = 'disabled'
+            el.setAttribute('disabled', 'disabled')
+            dir.update(false)
+            assert.strictEqual(el.getAttribute('disabled'), null)
+        })
+
+        it('should remove an attribute if value is `null`', function () {
+            dir.arg = 'disabled'
+            el.setAttribute('disabled', 'disabled')
+            dir.update(null)
+            assert.strictEqual(el.getAttribute('disabled'), null)
+        })
+
+        it('should remove an attribute if value is `undefined`', function () {
+            dir.arg = 'disabled'
+            el.setAttribute('disabled', 'disabled')
+            dir.update(undefined)
+            assert.strictEqual(el.getAttribute('disabled'), null)
         })
 
     })
@@ -24,6 +48,7 @@ describe('UNIT: Directives', function () {
     describe('text', function () {
 
         var dir = mockDirective('text')
+        dir.bind()
 
         it('should work with a string', function () {
             dir.update('hallo')
@@ -40,14 +65,15 @@ describe('UNIT: Directives', function () {
             assert.strictEqual(dir.el.textContent, 'true')
         })
 
-        it('should be empty with other stuff', function () {
+        it('should work with objects', function () {
+            dir.update({foo:"bar"})
+            assert.strictEqual(dir.el.textContent, '{"foo":"bar"}')
+        })
+
+        it('should be empty with null & undefined', function () {
             dir.update(null)
             assert.strictEqual(dir.el.textContent, '')
             dir.update(undefined)
-            assert.strictEqual(dir.el.textContent, '')
-            dir.update({a:123})
-            assert.strictEqual(dir.el.textContent, '')
-            dir.update(function () {})
             assert.strictEqual(dir.el.textContent, '')
         })
     })
@@ -73,35 +99,38 @@ describe('UNIT: Directives', function () {
             assert.strictEqual(dir.el.textContent, 'true')
         })
 
-        it('should be empty with other stuff', function () {
+        it('should work with objects', function () {
+            dir.update({foo:"bar"})
+            assert.strictEqual(dir.el.textContent, '{"foo":"bar"}')
+        })
+
+        it('should be empty with with null & undefined', function () {
             dir.update(null)
             assert.strictEqual(dir.el.innerHTML, '')
             dir.update(undefined)
             assert.strictEqual(dir.el.innerHTML, '')
-            dir.update({a:123})
-            assert.strictEqual(dir.el.innerHTML, '')
-            dir.update(function () {})
-            assert.strictEqual(dir.el.innerHTML, '')
         })
 
-    })
+        it('should swap html if el is a comment placeholder', function () {
+            var dir = mockDirective('html'),
+                comment = document.createComment('hi'),
+                parent = dir.el
+            parent.innerHTML = 'what!'
+            parent.appendChild(comment)
+            dir.el = comment
 
-    describe('style', function () {
-        
-        var dir = mockDirective('style')
-
-        it('should convert the arg from dash style to camel case', function () {
-            dir.arg = 'font-family'
             dir.bind()
-            assert.strictEqual(dir.arg, 'fontFamily')
-            dir.arg = '-webkit-transform'
-            dir.bind()
-            assert.strictEqual(dir.arg, 'webkitTransform')
-        })
+            assert.ok(dir.holder)
+            assert.ok(dir.nodes)
 
-        it('should update the element style', function () {
-            dir.update('rotate(20deg)')
-            assert.strictEqual(dir.el.style.webkitTransform, 'rotate(20deg)')
+            var pre = 'what!',
+                after = '<!--hi-->',
+                h1 = '<span>hello</span><span>world</span>',
+                h2 = '<a>whats</a><a>up</a>'
+            dir.update(h1)
+            assert.strictEqual(parent.innerHTML, pre + h1 + after)
+            dir.update(h2)
+            assert.strictEqual(parent.innerHTML, pre + h2 + after)
         })
 
     })
@@ -138,56 +167,29 @@ describe('UNIT: Directives', function () {
 
     })
 
-    describe('visible', function () {
-        
-        var dir = mockDirective('visible')
-
-        it('should be default value when value is truthy', function () {
-            dir.update(1)
-            assert.strictEqual(dir.el.style.visibility, '')
-            dir.update('hi!')
-            assert.strictEqual(dir.el.style.visibility, '')
-            dir.update(true)
-            assert.strictEqual(dir.el.style.visibility, '')
-            dir.update({})
-            assert.strictEqual(dir.el.style.visibility, '')
-            dir.update(function () {})
-            assert.strictEqual(dir.el.style.visibility, '')
-        })
-
-        it('should be hidden when value is falsy', function () {
-            dir.update(0)
-            assert.strictEqual(dir.el.style.visibility, 'hidden')
-            dir.update('')
-            assert.strictEqual(dir.el.style.visibility, 'hidden')
-            dir.update(false)
-            assert.strictEqual(dir.el.style.visibility, 'hidden')
-            dir.update(null)
-            assert.strictEqual(dir.el.style.visibility, 'hidden')
-            dir.update(undefined)
-            assert.strictEqual(dir.el.style.visibility, 'hidden')
-        })
-
-    })
-
     describe('class', function () {
+
+        function contains (el, cls) {
+            var cur = ' ' + el.className + ' '
+            return cur.indexOf(' ' + cls + ' ') > -1
+        }
 
         it('should set class to the value if it has no arg', function () {
             var dir = mockDirective('class')
             dir.update('test')
-            assert.ok(dir.el.classList.contains('test'))
+            assert.ok(contains(dir.el, 'test'))
             dir.update('hoho')
-            assert.ok(!dir.el.classList.contains('test'))
-            assert.ok(dir.el.classList.contains('hoho'))
+            assert.ok(!contains(dir.el, 'test'))
+            assert.ok(contains(dir.el, 'hoho'))
         })
 
         it('should add/remove class based on truthy/falsy if it has an arg', function () {
             var dir = mockDirective('class')
             dir.arg = 'test'
             dir.update(true)
-            assert.ok(dir.el.classList.contains('test'))
+            assert.ok(contains(dir.el, 'test'))
             dir.update(false)
-            assert.ok(!dir.el.classList.contains('test'))
+            assert.ok(!contains(dir.el, 'test'))
         })
 
     })
@@ -213,7 +215,7 @@ describe('UNIT: Directives', function () {
             it('should trigger vm.$set when clicked', function () {
                 var triggered = false
                 dir.key = 'foo'
-                dir.vm = { $set: function (key, val) {
+                dir.ownerVM = { $set: function (key, val) {
                     assert.strictEqual(key, 'foo')
                     assert.strictEqual(val, true)
                     triggered = true
@@ -224,8 +226,10 @@ describe('UNIT: Directives', function () {
 
             it('should remove event listener with unbind()', function () {
                 var removed = true
-                dir.vm.$set = function () {
-                    removed = false
+                dir.ownerVM = {
+                    $set: function () {
+                       removed = false
+                    }
                 }
                 dir.unbind()
                 dir.el.dispatchEvent(mockMouseEvent('click'))
@@ -263,7 +267,7 @@ describe('UNIT: Directives', function () {
             it('should trigger vm.$set when clicked', function () {
                 var triggered = false
                 dir2.key = 'radio'
-                dir2.vm = { $set: function (key, val) {
+                dir2.ownerVM = { $set: function (key, val) {
                     triggered = true
                     assert.strictEqual(key, 'radio')
                     assert.strictEqual(val, dir2.el.value)
@@ -276,7 +280,7 @@ describe('UNIT: Directives', function () {
 
             it('should remove listeners on unbind()', function () {
                 var removed = true
-                dir1.vm = { $set: function () {
+                dir1.ownerVM = { $set: function () {
                     removed = false
                 }}
                 dir1.unbind()
@@ -314,7 +318,7 @@ describe('UNIT: Directives', function () {
             it('should trigger vm.$set when value is changed', function () {
                 var triggered = false
                 dir.key = 'select'
-                dir.vm = { $set: function (key, val) {
+                dir.ownerVM = { $set: function (key, val) {
                     triggered = true
                     assert.strictEqual(key, 'select')
                     assert.equal(val, 1)
@@ -326,7 +330,7 @@ describe('UNIT: Directives', function () {
 
             it('should remove listener on unbind()', function () {
                 var removed = true
-                dir.vm = { $set: function () {
+                dir.ownerVM = { $set: function () {
                     removed = false
                 }}
                 dir.unbind()
@@ -358,7 +362,7 @@ describe('UNIT: Directives', function () {
             it('should trigger vm.$set when value is changed via input', function () {
                 var triggered = false
                 dir.key = 'foo'
-                dir.vm = { $set: function (key, val) {
+                dir.ownerVM = { $set: function (key, val) {
                     assert.ok(dir.lock, 'the directive should be locked if it has no filters')
                     assert.strictEqual(key, 'foo')
                     assert.strictEqual(val, 'bar')
@@ -371,8 +375,10 @@ describe('UNIT: Directives', function () {
 
             it('should remove event listener with unbind()', function () {
                 var removed = true
-                dir.vm.$set = function () {
-                    removed = false
+                dir.ownerVM = {
+                    $set: function () {
+                        removed = false
+                    }
                 }
                 dir.unbind()
                 dir.el.dispatchEvent(mockHTMLEvent('input'))
@@ -384,7 +390,7 @@ describe('UNIT: Directives', function () {
                 var dir = mockDirective('model', 'input', 'text')
                 dir.filters = []
                 dir.bind()
-                dir.vm = {$set:function () {
+                dir.ownerVM = {$set:function () {
                     assert.notOk(dir.lock)
                     triggered = true
                 }}
@@ -407,66 +413,11 @@ describe('UNIT: Directives', function () {
 
     })
 
-    describe('if', function () {
-
-        it('should remain detached if it was detached during bind() and never attached', function () {
-            var dir = mockDirective('if')
-            dir.bind()
-            dir.update(true)
-            assert.notOk(dir.el.parentNode)
-            dir.update(false)
-            assert.notOk(dir.el.parentNode)
-        })
-
-        it('should remove el and insert ref when value is falsy', function () {
-            var dir = mockDirective('if'),
-                parent = document.createElement('div')
-            parent.appendChild(dir.el)
-            dir.bind()
-            dir.update(false)
-            assert.notOk(dir.el.parentNode)
-            assert.notOk(parent.contains(dir.el))
-            // phantomJS weird bug:
-            // Node.contains() returns false when argument is a comment node.
-            assert.strictEqual(dir.ref.parentNode, parent)
-        })
-
-        it('should append el and remove ref when value is truthy', function () {
-            var dir = mockDirective('if'),
-                parent = document.createElement('div')
-            parent.appendChild(dir.el)
-            dir.bind()
-            dir.update(false)
-            dir.update(true)
-            assert.strictEqual(dir.el.parentNode, parent)
-            assert.ok(parent.contains(dir.el))
-            assert.notOk(parent.contains(dir.ref))
-        })
-
-        it('should work even if it was detached during bind()', function () {
-            var dir = mockDirective('if')
-            dir.bind()
-            var parent = document.createElement('div')
-            parent.appendChild(dir.el)
-
-            dir.update(false)
-            assert.strictEqual(dir.parent, parent)
-            assert.notOk(dir.el.parentNode)
-            assert.notOk(parent.contains(dir.el))
-            assert.strictEqual(dir.ref.parentNode, parent)
-
-            dir.update(true)
-            assert.strictEqual(dir.el.parentNode, parent)
-            assert.ok(parent.contains(dir.el))
-            assert.notOk(parent.contains(dir.ref))
-        })
-
-    })
-
-    describe('on (non-delegated only)', function () {
+    describe('on', function () {
         
         var dir = mockDirective('on')
         dir.arg = 'click'
+        dir.bind()
 
         before(function () {
             document.body.appendChild(dir.el)
@@ -478,20 +429,6 @@ describe('UNIT: Directives', function () {
                 triggered = true
             })
             dir.el.dispatchEvent(mockMouseEvent('click'))
-            assert.ok(triggered)
-        })
-
-        it('should wrap the handler to supply expected args', function () {
-            var vm = dir.binding.compiler.vm, // owner VM
-                e  = mockMouseEvent('click'), // original event
-                triggered = false
-            dir.update(function (ev) {
-                assert.strictEqual(this, vm, 'handler should be called on owner VM')
-                assert.strictEqual(ev, e, 'event should be passed in')
-                assert.strictEqual(ev.vm, dir.vm)
-                triggered = true
-            })
-            dir.el.dispatchEvent(e)
             assert.ok(triggered)
         })
 
@@ -509,6 +446,20 @@ describe('UNIT: Directives', function () {
             assert.ok(triggered2)
         })
 
+        it('should wrap the handler to supply expected args', function () {
+            var vm = dir.binding.compiler.vm, // owner VM
+                e  = mockMouseEvent('click'), // original event
+                triggered = false
+            dir.update(function (ev) {
+                assert.strictEqual(this, vm, 'handler should be called on owner VM')
+                assert.strictEqual(ev, e, 'event should be passed in')
+                assert.strictEqual(ev.targetVM, dir.vm)
+                triggered = true
+            })
+            dir.el.dispatchEvent(e)
+            assert.ok(triggered)
+        })
+
         it('should remove the handler in unbind()', function () {
             var triggered = false
             dir.update(function () {
@@ -517,31 +468,6 @@ describe('UNIT: Directives', function () {
             dir.unbind()
             dir.el.dispatchEvent(mockMouseEvent('click'))
             assert.notOk(triggered)
-            assert.strictEqual(dir.handler, null, 'should remove reference to handler')
-            assert.strictEqual(dir.el.vue_viewmodel, null, 'should remove reference to VM on the element')
-        })
-
-        it('should not use delegation if the event is blur or focus', function () {
-            var dir = mockDirective('on', 'input'),
-                triggerCount = 0,
-                handler = function () {
-                    triggerCount++
-                }
-
-            document.body.appendChild(dir.el)
-
-            dir.arg = 'focus'
-            dir.update(handler)
-            dir.el.dispatchEvent(mockHTMLEvent('focus'))
-            assert.strictEqual(triggerCount, 1)
-
-            dir.arg = 'blur'
-            dir.update(handler)
-            dir.el.dispatchEvent(mockHTMLEvent('blur'))
-            assert.strictEqual(triggerCount, 2)
-
-            document.body.removeChild(dir.el)
-
         })
 
         after(function () {
@@ -557,7 +483,7 @@ describe('UNIT: Directives', function () {
             mock(testId, '<span v-pre><strong>{{lol}}</strong><a v-text="hi"></a></span>')
             var t = new Vue({
                 el: '#' + testId,
-                scope: {
+                data: {
                     lol: 'heyhey',
                     hi: 'hohoho'
                 }
@@ -569,19 +495,103 @@ describe('UNIT: Directives', function () {
 
     })
 
-    describe('id', function () {
+    describe('component', function () {
+        
+        it('should create a child viewmodel with given constructor', function () {
+            var testId = 'component-test'
+            mock(testId, '<div v-component="' + testId + '"></div>')
+            var t = new Vue({
+                el: '#' + testId,
+                data: {
+                    msg: '123'
+                },
+                components: {
+                    'component-test': {
+                        template: '<span>{{msg}}</span>'
+                    }
+                }
+            })
+            assert.strictEqual(t.$el.querySelector('span').textContent, '123')
+        })
+
+    })
+
+    describe('with', function () {
+        
+        it('should create a child viewmodel with given data', function () {
+            var testId = 'with-test'
+            mock(testId, '<span v-component v-with="test">{{msg}}</span>')
+            var t = new Vue({
+                el: '#' + testId,
+                data: {
+                    test: {
+                        msg: testId
+                    }
+                }
+            })
+            assert.strictEqual(t.$el.querySelector('span').textContent, testId)
+        })
+
+        it('should accept args and sync parent and child', function (done) {
+            var t = new Vue({
+                template:
+                    '<span>{{test.msg}} {{n}}</span>'
+                    + '<p v-component v-with="childMsg:test.msg, n:n" v-ref="child">{{childMsg}} {{n}}</p>',
+                data: {
+                    n: 1,
+                    test: {
+                        msg: 'haha!'
+                    }
+                }
+            })
+
+            nextTick(function () {
+                assert.strictEqual(t.$el.querySelector('span').textContent, 'haha! 1')
+                assert.strictEqual(t.$el.querySelector('p').textContent, 'haha! 1')
+                testParentToChild()
+            })
+            
+            function testParentToChild () {
+                // test sync from parent to child
+                t.test = { msg: 'hehe!' }
+                nextTick(function () {
+                    assert.strictEqual(t.$el.querySelector('p').textContent, 'hehe! 1')
+                    testChildToParent()
+                })
+            }
+            
+            function testChildToParent () {
+                // test sync back
+                t.$.child.childMsg = 'hoho!'
+                t.$.child.n = 2
+                assert.strictEqual(t.test.msg, 'hoho!')
+                assert.strictEqual(t.n, 2)
+                nextTick(function () {
+                    assert.strictEqual(t.$el.querySelector('span').textContent, 'hoho! 2')
+                    assert.strictEqual(t.$el.querySelector('p').textContent, 'hoho! 2')
+                    done()
+                })
+            }
+
+        })
+
+    })
+
+    describe('ref', function () {
+
+        var t
         
         it('should register a VM isntance on its parent\'s $', function () {
             var called = false
             var Child = Vue.extend({
-                proto: {
+                methods: {
                     test: function () {
                         called = true
                     }
                 }
             })
-            var t = new Vue({
-                template: '<div v-component="child" v-id="hihi"></div>',
+            t = new Vue({
+                template: '<div v-component="child" v-ref="hihi"></div>',
                 components: {
                     child: Child
                 }
@@ -589,8 +599,399 @@ describe('UNIT: Directives', function () {
             assert.ok(t.$.hihi instanceof Child)
             t.$.hihi.test()
             assert.ok(called)
+        })
+
+        it('should remove the reference if child is destroyed', function () {
             t.$.hihi.$destroy()
             assert.notOk('hihi' in t.$)
+        })
+
+        it('should register an Array of VMs with v-repeat', function () {
+            t = new Vue({
+                template: '<p v-repeat="list" v-ref="list"></p>',
+                data: { list: [{a:1}, {a:2}, {a:3}] }
+            })
+            assert.equal(t.$.list.length, 3)
+            assert.ok(t.$.list[0] instanceof Vue)
+            assert.equal(t.$.list[1].a, 2)
+        })
+
+        it('should work with interpolation', function () {
+            t = new Vue({
+                template: '<div v-component v-with="obj" v-ref="{{ok ? \'a\' : \'b\'}}"></div>',
+                data: { obj: { a: 123 } }
+            })
+            assert.equal(t.$.b.a, 123)
+        })
+
+    })
+
+    describe('partial', function () {
+        
+        it('should replace the node\'s content', function () {
+            var t = new Vue({
+                template: '<div v-partial="test"></div>',
+                partials: {
+                    test: '<a>ahahaha!</a>'
+                }
+            })
+            assert.strictEqual(t.$el.innerHTML, '<div><a>ahahaha!</a></div>')
+        })
+
+        it('should work with interpolation', function () {
+            var t = new Vue({
+                template: '<div v-partial="{{ ready ? \'a\' : \'b\'}}"></div>',
+                partials: {
+                    a: 'A',
+                    b: 'B'
+                },
+                data: {
+                    ready: true
+                }
+            })
+            assert.strictEqual(t.$el.innerHTML, '<div>A</div>')
+        })
+
+    })
+
+    describe('style', function () {
+        
+        it('should apply a normal style', function () {
+            var d = mockDirective('style')
+            d.arg = 'text-align'
+            d.bind()
+            assert.strictEqual(d.prop, 'textAlign')
+            d.update('center')
+            assert.strictEqual(d.el.style.textAlign, 'center')
+        })
+
+        it('should apply prefixed style', function () {
+            var d = mockDirective('style')
+            d.arg = '-webkit-transform'
+            d.bind()
+            assert.strictEqual(d.prop, 'webkitTransform')
+            d.update('scale(2)')
+            assert.strictEqual(d.el.style.webkitTransform, 'scale(2)')
+        })
+
+        it('should auto prefix styles', function () {
+            var d = mockDirective('style')
+            d.arg = '$transform'
+            d.bind()
+            assert.ok(d.prefixed)
+            assert.strictEqual(d.prop, 'transform')
+            var val = 'scale(2)'
+            d.update(val)
+            assert.strictEqual(d.el.style.transform, val)
+            assert.strictEqual(d.el.style.webkitTransform, val)
+            assert.strictEqual(d.el.style.mozTransform, val)
+            assert.strictEqual(d.el.style.msTransform, val)
+        })
+
+        it('should set cssText if no arg', function () {
+            var d = mockDirective('style')
+            d.bind()
+            var val = 'color:#fff'
+            d.update(val)
+            assert.strictEqual(d.el.style.color, 'rgb(255, 255, 255)')
+        })
+
+    })
+
+    describe('cloak', function () {
+        
+        it('should remove itself after the instance is ready', function () {
+            // it doesn't make sense to test with a mock for this one, so...
+            var v = new Vue({
+                template: '<div v-cloak></div>',
+                replace: true,
+                ready: function () {
+                    // this hook is attached before the v-cloak hook
+                    // so it should still have the attribute
+                    assert.ok(this.$el.hasAttribute('v-cloak'))
+                }
+            })
+            assert.notOk(v.$el.hasAttribute('v-cloak'))
+        })
+
+    })
+
+    describe('if', function () {
+
+        var v
+
+        it('should create and insert the childVM when value is truthy', function () {
+
+            v = new Vue({
+                template: '<div v-if="ok">{{msg}}</div>',
+                data: {
+                    ok: true,
+                    msg: 'hello'
+                }
+            })
+            assert.strictEqual(v.$el.innerHTML, '<div>hello</div><!--vue-if-->')
+
+        })
+
+        it('should destroy childVM and remove content when value is falsy', function (done) {
+
+            v.ok = false
+            nextTick(function () {
+                assert.strictEqual(v.$el.innerHTML, '<!--vue-if-->')
+                done()
+            })
+
+        })
+
+        it('should work with v-component', function (done) {
+            
+            v = new Vue({
+                template: '<div v-if="ok" v-component="test"></div>',
+                data: {
+                    ok: true,
+                    msg: 'hello'
+                },
+                components: {
+                    test: {
+                        template: '{{msg}}'
+                    }
+                }
+            })
+            assert.strictEqual(v.$el.innerHTML, '<div>hello</div><!--vue-if-->')
+
+            v.ok = false
+            nextTick(function () {
+                assert.strictEqual(v.$el.innerHTML, '<!--vue-if-->')
+                done()
+            })
+
+        })
+
+    })
+
+    describe('view', function () {
+        
+        it('should dynamically switch components', function (done) {
+            
+            var v = new Vue({
+                template: '<div v-view="view" class="view"></div>',
+                data: {
+                    view: 'a'
+                },
+                components: {
+                    a: { template: 'A' },
+                    b: { template: 'B' }
+                }
+            })
+
+            assert.equal(
+                v.$el.innerHTML,
+                '<div class="view">A</div><!--v-view-->'
+            )
+            v.view = 'b'
+
+            nextTick(function () {
+                assert.equal(
+                    v.$el.innerHTML,
+                    '<div class="view">B</div><!--v-view-->'
+                )
+                done()
+            })
+
+        })
+
+    })
+
+    // More detailed testing for v-repeat can be found in functional tests.
+    // this is mainly for code coverage
+    describe('repeat', function () {
+
+        it('should work', function (done) {
+            var handlerCalled = false
+            var v = new Vue({
+                template: '<span v-repeat="items" v-on="click:check">{{title}}</span>',
+                data: {
+                    items: [
+                        {title: 1},
+                        {title: 2}
+                    ]
+                },
+                methods: {
+                    check: function (e) {
+                        assert.ok(e.targetVM instanceof VM)
+                        assert.strictEqual(this, v)
+                        handlerCalled = true
+                    }
+                }
+            })
+            nextTick(function () {
+                assert.equal(v.$el.innerHTML, '<span>1</span><span>2</span><!--v-repeat-items-->')
+                v.items.push({title:3})
+                v.items.pop()
+                v.items.unshift({title:0})
+                v.items.shift()
+                v.items.splice(0, 1, {title:-1})
+                v.items.sort(function (a, b) {
+                    return a.title > b.title
+                })
+                v.items.reverse()
+                nextTick(function () {
+                    assert.equal(v.$el.innerHTML, '<span>2</span><span>-1</span><!--v-repeat-items-->')
+                    testHandler()
+                })
+            })
+
+            function testHandler () {
+                document.getElementById('test').appendChild(v.$el)
+                var span = v.$el.querySelector('span'),
+                    e = mockMouseEvent('click')
+                span.dispatchEvent(e)
+                nextTick(function () {
+                    assert.ok(handlerCalled)
+                    done()
+                })
+            }
+        })
+
+        it('should work with primitive values', function (done) {
+            var triggeredChange = 0
+            var v = new Vue({
+                template: '<span v-repeat="tags" v-ref="tags">{{$value}}</span>',
+                data: {
+                    tags: ['a', 'b', 'c']
+                },
+                created: function () {
+                    this.$watch('tags', function () {
+                        triggeredChange++
+                    })
+                },
+                computed: {
+                    concat: function () {
+                        return this.tags.join(',')
+                    }
+                }
+            })
+            assert.strictEqual(v.concat, 'a,b,c')
+            assert.strictEqual(v.$el.textContent, 'abc')
+            v.$.tags[0].$value = 'd'
+            assert.strictEqual(v.tags[0], 'd')
+            nextTick(function () {
+                assert.strictEqual(triggeredChange, 1)
+                assert.strictEqual(v.concat, 'd,b,c')
+                done()
+            })
+        })
+
+        it('should diff and reuse existing VMs when reseting arrays', function (done) {
+            var v = new Vue({
+                template: '<span v-repeat="tags" v-ref="tags">{{$value}}</span>',
+                data: {
+                    tags: ['a', 'b', 'c']
+                }
+            })
+            var oldVMs = v.$.tags
+            v.tags = v.tags.slice()
+            nextTick(function () {
+                assert.deepEqual(oldVMs, v.$.tags)
+                done()
+            })
+        })
+        
+        it('should also work on objects', function (done) {
+            var v = new Vue({
+                template: '<span v-repeat="obj">{{$key}} {{msg}}</span>',
+                data: {
+                    obj: {
+                        a: {
+                            msg: 'hi!'
+                        },
+                        b: {
+                            msg: 'ha!'
+                        }
+                    }
+                }
+            })
+            assert.strictEqual(v.$el.textContent, 'a hi!b ha!')
+
+            v.obj.a.msg = 'ho!'
+            
+            nextTick(function () {
+                assert.strictEqual(v.$el.textContent, 'a ho!b ha!')
+                testAddKey()
+            })
+
+            function testAddKey () {
+                v.obj.$add('c', { msg: 'he!' })
+                nextTick(function () {
+                    assert.strictEqual(v.$el.textContent, 'a ho!b ha!c he!')
+                    assert.strictEqual(v.obj.c.msg, 'he!')
+                    testRemoveKey()
+                })
+            }
+
+            function testRemoveKey () {
+                v.obj.$delete('a')
+                nextTick(function () {
+                    assert.strictEqual(v.$el.textContent, 'b ha!c he!')
+                    assert.strictEqual(v.obj.a, undefined)
+                    testSwap()
+                })
+            }
+
+            function testSwap () {
+                v.obj.b = { msg: 'hehe' }
+                nextTick(function () {
+                    assert.strictEqual(v.$el.textContent, 'b hehec he!')
+                    testRootSwap()
+                })
+            }
+
+            function testRootSwap () {
+                v.obj = { b: { msg: 'wa'}, c: {msg: 'wo'} }
+                nextTick(function () {
+                    assert.strictEqual(v.$el.textContent, 'b wac wo')
+                    done()
+                })
+            }
+           
+        })
+
+        it('should accept arg for aliasing on primitive arrays', function (done) {
+            
+            var v = new Vue({
+                template: '<span v-repeat="item:items" v-ref="items">{{item}}</span>',
+                data: {
+                    items: [1,2,3]
+                }
+            })
+            assert.strictEqual(v.$el.textContent, '123')
+            v.$.items[0].item = 2
+
+            nextTick(function () {
+                assert.strictEqual(v.$el.textContent, '223')
+                assert.deepEqual(v.items, [2,2,3])
+                done()
+            })
+
+        })
+
+        it('should accept arg for aliasing on object arrays', function (done) {
+            
+            var v = new Vue({
+                template: '<span v-repeat="item:items" v-ref="items">{{item.id}}</span>',
+                data: {
+                    items: [{id:1},{id:2},{id:3}]
+                }
+            })
+            assert.strictEqual(v.$el.textContent, '123')
+            v.$.items[0].item = { id: 2 }
+
+            nextTick(function () {
+                assert.strictEqual(v.$el.textContent, '223')
+                assert.strictEqual(v.items[0].id, 2)
+                done()
+            })
+
         })
 
     })
@@ -601,7 +1002,7 @@ function mockDirective (dirName, tag, type) {
     var dir = Vue.directive(dirName),
         ret = {
             binding: { compiler: { vm: {} } },
-            compiler: { vm: {}, options: {} },
+            compiler: { vm: {}, options: {}, execHook: function () {}},
             el: document.createElement(tag || 'div')
         }
     if (typeof dir === 'function') {
@@ -609,6 +1010,8 @@ function mockDirective (dirName, tag, type) {
     } else {
         for (var key in dir) {
             ret[key] = dir[key]
+            ret._update = dir.update
+            ret._unbind = dir.unbind
         }
     }
     if (tag === 'input') ret.el.type = type || 'text'

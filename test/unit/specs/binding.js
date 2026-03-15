@@ -1,6 +1,7 @@
-describe('UNIT: Binding', function () {
+describe('Binding', function () {
 
-    var Binding = require('vue/src/binding')
+    var Binding = require('vue/src/binding'),
+        nextTick = require('vue/src/utils').nextTick
 
     describe('instantiation', function () {
 
@@ -19,9 +20,9 @@ describe('UNIT: Binding', function () {
             assert.ok(!b.root)
         })
 
-        it('should have instances, subs and deps as Arrays', function () {
+        it('should have dirs, subs and deps as Arrays', function () {
             var b = new Binding(null, 'test')
-            assert.ok(Array.isArray(b.instances), 'instances')
+            assert.ok(Array.isArray(b.dirs), 'dirs')
             assert.ok(Array.isArray(b.subs), 'subs')
             assert.ok(Array.isArray(b.deps), 'deps')
         })
@@ -41,18 +42,24 @@ describe('UNIT: Binding', function () {
                 }
             }
         for (var i = 0; i < numInstances; i++) {
-            b.instances.push(instance)
+            b.dirs.push(instance)
         }
         b.pub = function () {
             pubbed = true
         }
-        b.update(val)
+
+        before(function (done) {
+            b.update(val)
+            nextTick(function () {
+                done()
+            })
+        })
 
         it('should set the binding\'s value', function () {
             assert.strictEqual(b.value, val)
         })
 
-        it('should update the binding\'s instances', function () {
+        it('should update the binding\'s directives', function () {
             assert.strictEqual(updated, val * numInstances)
         })
 
@@ -60,26 +67,45 @@ describe('UNIT: Binding', function () {
             assert.ok(pubbed)
         })
 
+        it('should not set the value if it is computed unless a function', function () {
+            var b1 = new Binding(null, 'test'),
+                b2 = new Binding(null, 'test', false, true)
+            b1.isComputed = true
+            b2.isComputed = true
+            var ov = { $get: function () {} }
+            b1.value = ov
+            b2.value = function () {}
+            b1.update(1)
+            b2.update(1)
+            assert.strictEqual(b1.value, ov)
+            assert.strictEqual(b2.value, 1)
+        })
+
     })
 
-    describe('.refresh()', function () {
+    describe('.val()', function () {
+        
+        it('should return the raw value for non-computed and function bindings', function () {
+            var b1 = new Binding(null, 'test'),
+                b2 = new Binding(null, 'test', false, true)
+            b2.isComputed = true
+            b1.value = 1
+            b2.value = 2
+            assert.strictEqual(b1.val(), 1)
+            assert.strictEqual(b2.val(), 2)
+        })
 
-        var b = new Binding(null, 'test'),
-            refreshed = 0,
-            numInstances = 3,
-            instance = {
-                refresh: function () {
-                    refreshed++
+        it('should return computed value for computed bindings', function () {
+            var b = new Binding(null, 'test')
+            b.isComputed = true
+            b.value = {
+                $get: function () {
+                    return 3
                 }
             }
-        for (var i = 0; i < numInstances; i++) {
-            b.instances.push(instance)
-        }
-        b.refresh()
-
-        it('should call refresh() of all instances', function () {
-            assert.strictEqual(refreshed, numInstances)
+            assert.strictEqual(b.val(), 3)
         })
+
     })
 
     describe('.pub()', function () {
@@ -88,7 +114,7 @@ describe('UNIT: Binding', function () {
             refreshed = 0,
             numSubs = 3,
             sub = {
-                refresh: function () {
+                update: function () {
                     refreshed++
                 }
             }
@@ -97,7 +123,7 @@ describe('UNIT: Binding', function () {
         }
         b.pub()
 
-        it('should call refresh() of all subscribers', function () {
+        it('should call update() of all subscribers', function () {
             assert.strictEqual(refreshed, numSubs)
         })
 
@@ -114,7 +140,7 @@ describe('UNIT: Binding', function () {
                 }
             }
         for (var i = 0; i < numInstances; i++) {
-            b.instances.push(instance)
+            b.dirs.push(instance)
         }
 
         // mock deps
@@ -124,7 +150,7 @@ describe('UNIT: Binding', function () {
 
         b.unbind()
 
-        it('should call unbind() of all instances', function () {
+        it('should call unbind() of all directives', function () {
             assert.strictEqual(unbound, numInstances)
         })
 

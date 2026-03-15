@@ -1,147 +1,184 @@
-var fs     = require('fs'),
-    path   = require('path'),
-    semver = require('semver')
-
 module.exports = function( grunt ) {
 
     grunt.initConfig({
 
-        componentbuild: {
-            build: {
-                options: {
-                    name: 'vue',
-                    standalone: 'Vue'
-                },
-                src: '.',
-                dest: 'dist'
-            },
-            test: {
-                options: {
-                    name: 'vue.test'
-                },
-                src: '.',
-                dest: 'test'
-            }
-        },
+        version: grunt.file.readJSON('package.json').version,
 
         jshint: {
             options: {
                 reporter: require('jshint-stylish'),
                 jshintrc: true
             },
-            dev: {
-                src: ['src/**/*.js']
+            build: {
+                src: ['Gruntfile.js', 'tasks/*.js']
+            },
+            src: {
+                src: 'src/**/*.js'
             },
             test: {
-                src: ['test/unit/specs/*.js', 'test/functional/specs/*.js']
+                src: 'test/*/specs/*.js'
             }
         },
 
-        mocha: {
+        connect: {
             test: {
-                src: ['test/unit/runner.html'],
                 options: {
-                    log: true,
-                    run: true
-                }
-            }
-        },
-
-        uglify: {
-            build: {
-                options: {
-                    compress: true,
-                    mangle: true,
-                    banner:
-                        '// Vue.js - v' + require('./package.json').version + '\n' +
-                        '// (c) 2013 Evan You\n' +
-                        '// https://github.com/yyx990803/vue\n'
-                },
-                files: {
-                    'dist/vue.min.js': 'dist/vue.js'
+                    base: '',
+                    port: 9999
                 }
             }
         },
 
         watch: {
+            options: {
+                nospawn: true
+            },
             dev: {
-                files: ['src/**/*.js', 'component.json'],
-                tasks: ['componentbuild', 'jsc']
+                files: ['src/**/*.js', './component.json'],
+                tasks: ['dev', 'instrument']
+            }
+        },
+
+        coveralls: {
+            options: {
+                coverage_dir: 'coverage/'
+            }
+        },
+
+        karma: {
+            options: {
+                frameworks: ['mocha'],
+                files: [
+                    'test/vue.test.js',
+                    'test/unit/utils/chai.js',
+                    'test/unit/utils/prepare.js',
+                    'test/unit/specs/*.js'
+                ],
+                singleRun: true
+            },
+            browsers: {
+                options: {
+                   browsers: ['Chrome', 'Firefox', 'Safari'],
+                   reporters: ['progress']
+                }
+            },
+            phantom: {
+                options: {
+                    browsers: ['PhantomJS'],
+                    reporters: ['progress', 'coverage'],
+                    preprocessors: {
+                        'test/vue.test.js': ['coverage']
+                    },
+                    coverageReporter: {
+                        reporters: [
+                            { type: 'lcov' },
+                            { type: 'text-summary' }
+                        ]
+                    }
+                }
+            }
+        },
+
+        'saucelabs-mocha': {
+            test: {
+                options: {
+                    urls: ['http://127.0.0.1:9999/test/unit/runner.html'],
+                    build: process.env.TRAVIS_JOB_ID || Date.now(),
+                    testname: "unit tests",
+                    concurrency: 3,
+                    browsers: [
+                        {
+                            browserName: "chrome",
+                            version: "31",
+                            platform: "Windows 7"
+                        },
+                        {
+                            browserName: "firefox",
+                            version: "26",
+                            platform: "Windows 7"
+                        },
+                        {
+                            browserName: "internet explorer",
+                            platform: "Windows 7",
+                            version: "9"
+                        },
+                        {
+                            browserName: "internet explorer",
+                            platform: "Windows 8",
+                            version: "10"
+                        },
+                        {
+                            browserName: "internet explorer",
+                            platform: "Windows 8.1",
+                            version: "11"
+                        },
+                        {
+                            browserName: "safari",
+                            platform: "OS X 10.8",
+                            version: "6"
+                        },
+                        {
+                            browserName: "safari",
+                            platform: "OS X 10.9",
+                            version: "7"
+                        },
+                        {
+                            browserName: "iphone",
+                            platform: "OS X 10.8",
+                            version: "6.0"
+                        },
+                        {
+                            browserName: "iphone",
+                            platform: "OS X 10.9",
+                            version: "7"
+                        }
+                    ]
+                }
             }
         }
 
     })
 
-    grunt.loadNpmTasks( 'grunt-contrib-watch' )
-    grunt.loadNpmTasks( 'grunt-contrib-jshint' )
-    grunt.loadNpmTasks( 'grunt-contrib-uglify' )
-    grunt.loadNpmTasks( 'grunt-component-build' )
-    grunt.loadNpmTasks( 'grunt-mocha' )
+    grunt.loadNpmTasks('grunt-karma')
+    grunt.loadNpmTasks('grunt-karma-coveralls')
+    grunt.loadNpmTasks('grunt-saucelabs')
+    grunt.loadNpmTasks('grunt-contrib-watch')
+    grunt.loadNpmTasks('grunt-contrib-jshint')
+    grunt.loadNpmTasks('grunt-contrib-connect')
 
-    grunt.registerTask( 'version', function (version) {
-        if (!version || !semver.valid(version)) {
-            return grunt.fail.warn('Invalid semver version.')
-        }
-        var current = require('./package.json').version
-        if (semver.lt(version, current)) {
-            return grunt.fail.warn('Version is older than current.')
-        }
-        ;['package', 'bower', 'component'].forEach(function (file) {
-            file = './' + file + '.json'
-            var json = fs.readFileSync(file, 'utf-8')
-            json = json.replace(/"version"\s*:\s*"(.+?)"/, '"version": "' + version + '"')
-            fs.writeFileSync(file, json)
-        })
+    // load custom tasks
+    grunt.file.recurse('tasks', function (path) {
+        require('./' + path)(grunt)
     })
 
-    grunt.registerTask( 'release', function (version) {
-        grunt.task.run(['default', 'version:' + version])
-    })
-
-    grunt.registerTask( 'casper', function (id) {
-        var done = this.async(),
-            file = id ? id + '.js' : ''
-        grunt.util.spawn({
-            cmd: 'casperjs',
-            args: ['test', '--concise', 'specs/' + file],
-            opts: {
-                stdio: ['ignore', process.stdout, 'ignore'],
-                cwd: path.resolve('test/functional')
-            }
-        }, function (err, res) {
-            if (err) grunt.fail.fatal(res.stdout || 'CasperJS test failed')
-            grunt.log.writeln(res.stdout)
-            done()
-        })
-    })
-
-    grunt.registerTask( 'jsc', function () {
-        var done = this.async()
-        grunt.util.spawn({
-            cmd: './node_modules/jscoverage/bin/jscoverage',
-            args: ['./test/vue.test.js'],
-            opts: {
-                stdio: 'inherit'
-            }
-        }, function (err, res) {
-            if (err) grunt.fail.fatal(res.stdout || 'Jscoverage instrumentation failed')
-            grunt.log.writeln(res.stdout)
-            fs.unlinkSync('./test/vue.test.js')
-            done()
-        })
-    })
+    grunt.registerTask( 'unit', [
+        'instrument',
+        'karma:browsers'
+    ])
 
     grunt.registerTask( 'test', [
-        'componentbuild',
-        'jsc',
-        'mocha',
+        'unit',
         'casper'
+    ])
+
+    grunt.registerTask( 'sauce', [
+        'connect',
+        'saucelabs-mocha'
+    ])
+
+    grunt.registerTask( 'travis', [
+        'build',
+        'instrument',
+        'karma:phantom',
+        'coveralls',
+        'casper',
+        'sauce'
     ])
 
     grunt.registerTask( 'default', [
         'jshint',
-        'test',
-        'uglify'
+        'build',
+        'test'
     ])
     
 }

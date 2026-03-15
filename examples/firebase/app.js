@@ -20,7 +20,7 @@ Users.on('child_removed', function (snapshot) {
 var app = new Vue({
     el: '#app',
     filters: validators,
-    scope: {
+    data: {
         users: [],
         newUser: {
             name: '',
@@ -29,27 +29,30 @@ var app = new Vue({
         validation: {
             name: false,
             email: false
-        },
-        isValid: {
-            $get: function () {
-                var valid = true
-                for (var key in this.validation) {
-                    if (!this.validation[key]) {
-                        valid = false
-                    }
+        }
+    },
+    computed: {
+        isValid: function () {
+            var valid = true
+            for (var key in this.validation) {
+                if (!this.validation[key]) {
+                    valid = false
                 }
-                return valid
             }
-        },
+            return valid
+        }
+    },
+    methods: {
         addUser: function (e) {
             e.preventDefault()
+            console.log(this)
             if (this.isValid) {
                 Users.push(this.newUser)
                 this.newUser = {}
             }
         },
-        removeUser: function (e) {
-            new Firebase(baseURL + 'users/' + e.item.id).remove()
+        removeUser: function (user) {
+            new Firebase(baseURL + 'users/' + user.id).remove()
         }
     }
 })

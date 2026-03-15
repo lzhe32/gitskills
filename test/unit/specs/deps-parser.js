@@ -1,4 +1,4 @@
-describe('UNIT: Dependency Parser', function () {
+describe('Dependency Parser', function () {
 
     var DepsParser = require('vue/src/deps-parser')
 
@@ -6,7 +6,7 @@ describe('UNIT: Dependency Parser', function () {
 
         // mock the bidnings...
         var bindings = [],
-            ob = DepsParser.observer
+            catcher = DepsParser.catcher
         for (var i = 0; i < 10; i++) {
             mockBinding(i)
         }
@@ -17,10 +17,11 @@ describe('UNIT: Dependency Parser', function () {
                 depId: ~~(Math.random() * i),
                 deps: [],
                 subs: [],
+                compiler: {},
                 value: {
                     $get: function () {
                         if (i > 0) {
-                            ob.emit('get', bindings[b.depId])
+                            catcher.emit('get', bindings[b.depId])
                         }
                     }
                 }

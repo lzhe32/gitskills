@@ -1,54 +1,85 @@
-describe('UNIT: Observer', function () {
+describe('Observer', function () {
 
     var Observer = require('vue/src/observer'),
-        Emitter  = require('emitter'),
-        DepsOb   = require('vue/src/deps-parser').observer
+        Emitter  = require('vue/src/emitter')
     
     describe('Observing Object', function () {
+
+        it('should not watch a ViewModel instance', function () {
+            var obj = new Vue(), ob = new Emitter()
+            Observer.observe(obj, 'test', ob)
+            assert.notOk(obj.__emitter__)
+        })
         
         it('should attach hidden observer and values to the object', function () {
             var obj = {}, ob = new Emitter()
-            ob.proxies = {}
             Observer.observe(obj, 'test', ob)
-            assert.ok(obj.__observer__ instanceof Emitter)
-            assert.ok(obj.__observer__.values)
+            assert.ok(obj.__emitter__ instanceof Emitter)
+            assert.ok(obj.__emitter__.values)
         })
 
+        var o1 = { a: 1, b: { c: 2 } }
         it('should emit set events with correct path', setTestFactory({
-            obj: { a: 1, b: { c: 2 } },
+            obj: o1,
             expects: [
                 { key: 'test.a', val: 1 },
-                { key: 'test.b.c', val: 3 }
+                { key: 'test', val: o1, skip: true },
+                { key: 'test.b.c', val: 3 },
+                { key: 'test.b', val: o1.b, skip: true },
+                { key: 'test', val: o1, skip: true }
             ],
             path: 'test'
         }))
 
+        var o2 = { a: 1, b: { c: 2 } }
         it('should emit multiple events when a nested object is set', setTestFactory({
-            obj: { a: 1, b: { c: 2 } },
+            obj: o2,
             expects: [
                 { key: 'test.b', val: { c: 3 } },
+                { key: 'test', val: o2, skip: true },
                 { key: 'test.b.c', val: 3, skip: true }
             ],
             path: 'test'
         }))
 
-        it('should emit get events on tip values', function () {
-            DepsOb.active = true
-            getTestFactory({
-                obj: { a: 1, b: { c: 2 } },
-                expects: [
-                    'test.a',
-                    'test.b.c'
+        it('should emit get events', function () {
+            Observer.shouldGet = true
+
+            var ob = new Emitter(),
+                i  = 0,
+                obj = { a: 1, b: { c: 2 } },
+                gets = [
+                    'a',
+                    'b.c'
                 ],
-                path: 'test'
-            })()
-            DepsOb.active = false
+                expects = [
+                    'test.a',
+                    'test.b',
+                    'test.b.c'
+                ]
+            Observer.observe(obj, 'test', ob)
+            ob.on('get', function (key) {
+                var expected = expects[i]
+                assert.strictEqual(key, expected)
+                i++
+            })
+            gets.forEach(function (key) {
+                var path = key.split('.'),
+                    j = 0,
+                    data = obj
+                while (j < path.length) {
+                    data = data[path[j]]
+                    j++
+                }
+            })
+            assert.strictEqual(i, expects.length)
+
+            Observer.shouldGet = false
         })
 
         it('should emit set when first observing', function () {
             var obj = { a: 1, b: { c: 2} },
                 ob = new Emitter(), i = 0
-            ob.proxies = {}
             var expects = [
                 { key: 'test.a', val: obj.a },
                 { key: 'test.b', val: obj.b },
@@ -69,8 +100,6 @@ describe('UNIT: Observer', function () {
                 ob1 = new Emitter(),
                 ob2 = new Emitter(),
                 i = 0
-            ob1.proxies = {}
-            ob2.proxies = {}
             Observer.observe(obj, 'test', ob1) // watch first time
 
             var expects = [
@@ -94,11 +123,10 @@ describe('UNIT: Observer', function () {
 
         var arr = [],
             ob = new Emitter()
-        ob.proxies = {}
         Observer.observe(arr, 'test', ob)
         
         it('should attach the hidden observer', function () {
-            assert.ok(arr.__observer__ instanceof Emitter)
+            assert.ok(arr.__emitter__ instanceof Emitter)
         })
 
         it('should overwrite the native array mutator methods', function () {
@@ -264,51 +292,7 @@ describe('UNIT: Observer', function () {
 
         describe('Augmentations', function () {
 
-            it('remove (index)', function () {
-                var emitted = false,
-                    index = ~~(Math.random() * arr.length),
-                    expected = arr[index] = { a: 1 }
-                ob.once('mutate', function (key, array, mutation) {
-                    emitted = true
-                    assert.strictEqual(mutation.method, 'splice')
-                    assert.strictEqual(mutation.args.length, 2)
-                    assert.strictEqual(mutation.args[0], index)
-                })
-                var r = arr.remove(index)
-                assert.ok(emitted)
-                assert.strictEqual(r, expected)
-            })
-            
-            it('remove (object)', function () {
-                var emitted = false,
-                    index = ~~(Math.random() * arr.length),
-                    expected = arr[index] = { a: 1 }
-                ob.once('mutate', function (key, array, mutation) {
-                    emitted = true
-                    assert.strictEqual(mutation.method, 'splice')
-                    assert.strictEqual(mutation.args.length, 2)
-                    assert.strictEqual(mutation.args[0], index)
-                })
-                var r = arr.remove(expected)
-                assert.ok(emitted)
-                assert.strictEqual(r, expected)
-            })
-
-            it('remove (function)', function () {
-                var expected = [1001, 1002]
-                arr.push.apply(arr, expected)
-                var filter = function (e) {
-                        return e > 1000
-                    },
-                    copy = arr.filter(function (e) {
-                        return e <= 1000
-                    })
-                var removed = arr.remove(filter)
-                assert.deepEqual(arr, copy)
-                assert.deepEqual(expected, removed)
-            })
-
-            it('replace (index)', function () {
+            it('$set', function () {
                 var emitted = false,
                     index = ~~(Math.random() * arr.length),
                     expected = arr[index] = { a: 1 },
@@ -319,40 +303,78 @@ describe('UNIT: Observer', function () {
                     assert.strictEqual(mutation.args.length, 3)
                     assert.strictEqual(mutation.args[0], index)
                 })
-                var r = arr.replace(index, arg)
+                var r = arr.$set(index, arg)
                 assert.ok(emitted)
                 assert.strictEqual(r, expected)
                 assert.strictEqual(arr[index], arg)
             })
 
-            it('replace (object)', function () {
+            it('$remove (index)', function () {
                 var emitted = false,
                     index = ~~(Math.random() * arr.length),
-                    expected = arr[index] = { a: 1 },
-                    arg = 45678
+                    expected = arr[index] = { a: 1 }
                 ob.once('mutate', function (key, array, mutation) {
                     emitted = true
                     assert.strictEqual(mutation.method, 'splice')
-                    assert.strictEqual(mutation.args.length, 3)
+                    assert.strictEqual(mutation.args.length, 2)
                     assert.strictEqual(mutation.args[0], index)
                 })
-                var r = arr.replace(expected, arg)
+                var r = arr.$remove(index)
                 assert.ok(emitted)
                 assert.strictEqual(r, expected)
-                assert.strictEqual(arr[index], arg)
+            })
+            
+            it('$remove (object)', function () {
+                var emitted = false,
+                    index = ~~(Math.random() * arr.length),
+                    expected = arr[index] = { a: 1 }
+                ob.once('mutate', function (key, array, mutation) {
+                    emitted = true
+                    assert.strictEqual(mutation.method, 'splice')
+                    assert.strictEqual(mutation.args.length, 2)
+                    assert.strictEqual(mutation.args[0], index)
+                })
+                var r = arr.$remove(expected)
+                assert.ok(emitted)
+                assert.strictEqual(r, expected)
             })
 
-            it('replace (function)', function () {
-                arr[0] = 1
-                arr[1] = 2
-                arr[2] = 3
-                var expected = [2, 3, 3],
-                    expectRet = [1, 2]
-                var replaced = arr.replace(function (e) {
-                    if (e < 3) return e + 1
+        })
+
+        describe('Link/Unlink', function () {
+            
+            var arr = [{a:1}]
+            Observer.convert(arr)
+            Observer.watch(arr)
+
+            it('should emit empty set when inner objects change', function () {
+                var emitted = false
+                arr.__emitter__.on('set', function (key) {
+                    assert.strictEqual(key, '')
+                    emitted = true
                 })
-                assert.deepEqual(arr, expected)
-                assert.deepEqual(replaced, expectRet)
+                arr[0].a = 2
+                assert.ok(emitted)
+                arr.__emitter__.off()
+            })
+
+            it('should emit for objects added later too', function () {
+                var emitCount = 0,
+                    a = {c:1}, b = {c:1}, c = {c:1}
+                arr.__emitter__.on('set', function () {
+                    emitCount++
+                })
+                arr.push(a)
+                arr.unshift(b)
+                arr.splice(0, 0, c)
+                a.c = b.c = c.c = 2
+                assert.strictEqual(emitCount, 3)
+            })
+
+            it('should remove itself from unlinked elements', function () {
+                var removed = arr.pop(),
+                    index = removed.__emitter__.owners.indexOf(arr)
+                assert.strictEqual(index, -1)
             })
 
         })
@@ -364,8 +386,6 @@ describe('UNIT: Observer', function () {
         var ob1 = new Emitter(),
             ob2 = new Emitter(),
             obj = {a:1}
-        ob1.proxies = {}
-        ob2.proxies = {}
         Observer.observe(obj, 'test', ob1)
         Observer.observe(obj, 'test', ob2)
 
@@ -392,8 +412,6 @@ describe('UNIT: Observer', function () {
         var ob1 = new Emitter(),
             ob2 = new Emitter(),
             obj = {a:1}
-        ob1.proxies = {}
-        ob2.proxies = {}
         Observer.observe(obj, 'test', ob1)
         Observer.observe(obj, 'test', ob2)
         Observer.unobserve(obj, 'test', ob1)
@@ -412,7 +430,7 @@ describe('UNIT: Observer', function () {
         })
 
         it('should turn off corresponding event listeners', function () {
-            var callbacks = obj.__observer__._callbacks
+            var callbacks = obj.__emitter__._callbacks
             for (var e in callbacks) {
                 assert.strictEqual(callbacks[e].length, 1)
             }
@@ -437,33 +455,12 @@ describe('UNIT: Observer', function () {
 
     })
 
-    describe('.ensurePaths()', function () {
-        
-        it('should ensure path for all paths that start with the given key', function () {
-            var key = 'a',
-                obj = {},
-                paths = {
-                    'a.b.c': 1,
-                    'a.d': 2,
-                    'e.f': 3,
-                    'g': 4
-                }
-            Observer.ensurePaths(key, obj, paths)
-            assert.strictEqual(obj.b.c, undefined)
-            assert.strictEqual(obj.d, undefined)
-            assert.notOk('f' in obj)
-            assert.strictEqual(Object.keys(obj).length, 2)
-        })
-
-    })
-
     function setTestFactory (opts) {
         return function () {
             var ob = new Emitter(),
                 i  = 0,
                 obj = opts.obj,
                 expects = opts.expects
-            ob.proxies = {}
             Observer.observe(obj, opts.path, ob)
             ob.on('set', function (key, val) {
                 var expect = expects[i]
@@ -475,38 +472,12 @@ describe('UNIT: Observer', function () {
                 if (expect.skip) return
                 var path = expect.key.split('.'),
                     j = 1,
-                    scope = obj
+                    data = obj
                 while (j < path.length - 1) {
-                    scope = scope[path[j]]
+                    data = data[path[j]]
                     j++
                 }
-                scope[path[j]] = expect.val
-            })
-            assert.strictEqual(i, expects.length)
-        }
-    }
-
-    function getTestFactory (opts) {
-        return function () {
-            var ob = new Emitter(),
-                i  = 0,
-                obj = opts.obj,
-                expects = opts.expects
-            ob.proxies = {}
-            Observer.observe(obj, opts.path, ob)
-            ob.on('get', function (key) {
-                var expected = expects[i]
-                assert.strictEqual(key, expected)
-                i++
-            })
-            expects.forEach(function (key) {
-                var path = key.split('.'),
-                    j = 1,
-                    scope = obj
-                while (j < path.length) {
-                    scope = scope[path[j]]
-                    j++
-                }
+                data[path[j]] = expect.val
             })
             assert.strictEqual(i, expects.length)
         }
